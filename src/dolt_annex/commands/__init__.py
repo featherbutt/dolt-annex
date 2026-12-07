@@ -45,6 +45,7 @@ class BaseApplication(CommandGroup):
     VERSION = dolt_annex.constants.VERSION
 
     config_file = cli.SwitchAttr(['-c', '--config'], cli.ExistingFile, envname=Env.CONFIG_FILE)
+    local = cli.Flag(['--local'], default=False, help="Operate only on local branches: do not pull from or push to Dolt remotes")
 
     config: Config
 

@@ -60,6 +60,9 @@ class Config(StrictBaseModel):
     gallery_dl: GalleryDLConfig = GalleryDLConfig()
     log_level: Literal['CRITICAL', 'critical', 'ERROR', 'error', 'WARNING', 'warning', 'INFO', 'info', 'DEBUG', 'debug'] = "warning"
 
+    # When True, dataset replicas operate only on local branches and never pull from or push to Dolt remotes.
+    local_only: bool = Field(default=False, exclude=True)
+
     # str | Named[RepoModel] avoid preemptively loading the repo if it's a string.
     # It's fine for this to be omitted or for the named repo to not exist, if
     # all commands specify other repos or if we're running the init command.

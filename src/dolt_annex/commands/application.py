@@ -36,6 +36,9 @@ class Application(BaseApplication):
         else:
             self.config = Config()
 
+        if self.local:
+            self.config.local_only = self.local
+
         logging.basicConfig(level=self.config.log_level.upper())
 
         if args:

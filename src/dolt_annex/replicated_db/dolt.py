@@ -44,6 +44,8 @@ class DatabaseConnection(interface.ReplicatedDatabase):
     A connection to a database that contains datasets.
     """
     dolt: DoltSqlServer
+    # If True, dataset replicas never pull from or push to Dolt remotes.
+    local_only: bool = False
 
     @dataclass(frozen=True)
     class TableLookupKey:
@@ -83,7 +85,7 @@ class DatabaseConnection(interface.ReplicatedDatabase):
         ):
             conn = None
             try:
-                conn = cls(dolt_server)
+                conn = cls(dolt_server, local_only=base_config.local_only)
                 yield conn
             finally:
                 if conn is not None:
