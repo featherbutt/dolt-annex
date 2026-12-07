@@ -17,7 +17,6 @@ from plumbum import local
 import pymysql
 
 from dolt_annex.config.base import DoltConfig
-from dolt_annex.datatypes.repo import Repo
 
 logger = logging.getLogger(__name__)
 
@@ -200,32 +199,73 @@ class DoltSqlServer:
         back to the previous branch when done."""
         return DoltBranch(self, branch)
 
-    def pull_branch(self, branch: str, remote: Repo):
-        with self.set_branch(branch):
-            cursor = self.connection.cursor()
-            cursor.execute("call DOLT_PULL(%s, %s)", (remote.name, branch))
+    def pull_branch(self, branch: str, remote_name: str, start_point: str):
+        """
+        Pull `branch` from the Dolt remote `remote_name` and merge it into the local `branch`.
 
-    def push_branch(self, branch: str, remote: Repo):
-        with self.set_branch(branch):
+        Raises DoltException if the pull fails or leaves unresolved conflicts (in which case the merge is aborted).
+        """
+        with self.maybe_create_branch(branch, start_point):
             cursor = self.connection.cursor()
-            cursor.execute("call DOLT_PUSH(%s, %s)", (remote.name, branch))
+            try:
+                cursor.execute("call DOLT_PULL(%s, %s)", (remote_name, branch))
+            except pymysql.err.OperationalError as e:
+                if "not found" in str(e):
+                    return
+                raise DoltException(f"Failed to pull {branch} from {remote_name}: {e}") from e
             res = cursor.fetchone()
-            assert res is not None
-            status, _ = res
-            if status != 0:
-                # In the event of a conflict, attempt merging first.
-                logger.debug(f"Potential conflict, attempting to merge {branch} with {remote}")
-                self.pull_branch(branch, remote)
-                cursor.execute("call DOLT_PUSH(%s, %s)", (remote, branch))
-                res = cursor.fetchone()
-                assert res is not None
-                status, _ = res
-                if status != 0:
-                    raise DoltException(f"Failed to push {branch} to {remote} after merge")
+            if res is not None and self._conflict_count(res) > 0:
+                # Dolt normally rolls conflicting pulls back itself.
+                # But in the event allow_conflicts is set, abort the merge to clean up.
+                try:
+                    cursor.execute("call DOLT_MERGE('--abort');")
+                except pymysql.err.OperationalError:
+                    pass
+                raise DoltException(f"Failed to pull {branch} from {remote_name}: unresolvable conflicts detected")
+
+    def push_branch(self, branch: str, remote_name: str, start_point: str):
+        """
+        Push `branch` to the Dolt remote `remote_name`.
+
+        If the push is rejected, the remote branch is merged into the local branch and the push is retried once.
+        Raises DoltException if the push still fails.
+        """
+        self.commit(branch)
+        with self.set_branch(branch):
+            try:
+                self._try_push(branch, remote_name)
+                return
+            except pymysql.err.OperationalError as e:
+                pass
+
+            # In the event of a conflict, attempt merging first.
+            logger.debug("Push of %s to %s was rejected, attempting to merge and retry", branch, remote_name)
+            self.pull_branch(branch, remote_name, start_point)
+            try:
+                self._try_push(branch, remote_name)
+            except pymysql.err.OperationalError as e:
+                raise DoltException(f"Failed to push {branch} to {remote_name} after merge") from e
+
+    def _try_push(self, branch: str, remote_name: str) -> bool:
+        """Attempt to push the branch once. Returns False if the remote rejected the push."""
+        cursor = self.connection.cursor()
+        cursor.execute("call DOLT_PUSH(%s, %s)", (remote_name, branch))
+        res = cursor.fetchone()
+        assert res is not None
+        status = res[0]
+        return status == 0
+
+    @staticmethod
+    def _conflict_count(result_row) -> int:
+        """Extract the conflict count from a DOLT_PULL / DOLT_MERGE result row, if present."""
+        # DOLT_PULL and DOLT_MERGE return (fast_forward, conflicts, ...) in Dolt's result schema.
+        if len(result_row) >= 2 and isinstance(result_row[1], int):
+            return result_row[1]
+        return 0
 
     def get_revision(self, ref: str):
         cursor = self.connection.cursor()
-        cursor.execute("SELECT DOLT_HASHOF(%s);", ref)
+        cursor.execute("SELECT DOLT_HASHOF(%s);", (ref,))
         res = cursor.fetchone()
         assert res is not None
         return res[0]
