@@ -12,6 +12,7 @@ import time
 from typing import Self, override
 from typing_extensions import Awaitable, Optional, Callable, Dict, List, Tuple, Iterable, Any
 
+from dolt_annex.datatypes.collection import RemoteStorageProtocol
 from dolt_annex.file_keys.base import FileKey
 from dolt_annex.filestore.base import FileStore
 from dolt_annex.replicated_db.interface import TableFilter
@@ -143,8 +144,10 @@ class Dataset(interface.ReplicatedDataset):
 
     @asynccontextmanager
     async def with_repo(self, filestore: RemoteStorageProtocol):
-        yield DatasetReplica(self, filestore.uuid)
-
+        if isinstance(filestore, Repo):
+            filestore = filestore.file_store
+        async with DatasetReplica.open(filestore, self) as replica:
+            yield replica
     @asynccontextmanager
     async def with_table(self, table_name: str):
         yield ReplicatedTable(self.schema.get_table(table_name), self)
@@ -225,6 +228,17 @@ class DatasetReplica(interface.DatasetReplica):
     async def flush(self):
         for table in self.tables.values():
             await table.flush()
+
+    @classmethod
+    @asynccontextmanager
+    async def open(cls, filestore: RemoteStorageProtocol, dataset: Dataset):
+        await dataset.conn.flush()
+        if not dataset.conn.local_only and filestore.uuid is not None and filestore.dolt_remote is not None:
+            dataset.conn.dolt.pull_branch(f"{filestore.uuid}-{dataset.name}", filestore.dolt_remote, dataset.schema.empty_table_ref)
+        yield cls(dataset, filestore.uuid)
+        await dataset.conn.flush()
+        if not dataset.conn.local_only and filestore.uuid is not None and filestore.dolt_remote is not None:
+            dataset.conn.dolt.push_branch(f"{filestore.uuid}-{dataset.name}", filestore.dolt_remote, dataset.schema.empty_table_ref)
 
 class TableReplica(interface.TableReplica):
     """A table that exists on mutliple remotes. Allows for batched operations against the Dolt database."""
