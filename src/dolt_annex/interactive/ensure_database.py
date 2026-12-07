@@ -76,6 +76,7 @@ async def clone_existing_database() -> DoltConfig:
     print(f"Cloned database into {dolt_dir}")
 
     return DoltConfig(
+        default_remote="origin",
         spawn_dolt_server=True,
         dolt_binary=dolt_binary_path,
         dolt_dir=dolt_dir,
@@ -102,6 +103,7 @@ async def make_new_local_database() -> DoltConfig:
     create_dolt_directory(dolt_path)
     dolt_binary_path = await ensure_dolt_binary()
     return DoltConfig(
+        default_remote=None,
         spawn_dolt_server=True,
         dolt_binary=dolt_binary_path,
         dolt_dir=dolt_path,
@@ -121,6 +123,7 @@ async def use_existing_local_database() -> DoltConfig:
         break
     dolt_binary_path = await ensure_dolt_binary()
     return DoltConfig(
+        default_remote=None,
         spawn_dolt_server=True,
         dolt_dir=dolt_path,
         dolt_binary=dolt_binary_path,

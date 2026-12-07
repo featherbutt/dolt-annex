@@ -21,7 +21,7 @@ class UserConfig(StrictBaseModel):
     name: str
 
 class DoltConfig(StrictBaseModel):
-    default_remote: str = "origin"
+    default_remote: Optional[str] = "origin"
     default_commit_message: str = "update dolt-annex"
     connection: MySQLConnection = MySQLConnection()
     spawn_dolt_server: bool = True

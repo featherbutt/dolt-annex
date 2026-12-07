@@ -120,6 +120,9 @@ async def make_new_local_filestore(config: Config, repo_name: str) -> FileStoreM
     )
     return filestore
 
+def has_remote_database(config: Config) -> bool:
+    return config.dolt.default_remote is not None
+
 async def make_new_local_and_remote_filestore(config: Config, filestore_name: str) -> FileStoreModel:
     local_filestore = await make_new_local_filestore(config, filestore_name+"_local")
     remote_filestore = await make_new_remote_filestore(config, filestore_name+"_remote")
@@ -129,6 +132,8 @@ async def make_new_local_and_remote_filestore(config: Config, filestore_name: st
         children=[local_filestore, remote_filestore],
         write_to_all_children=True,
     )
+    if has_remote_database(config):
+        union_filestore.dolt_remote = config.dolt.default_remote
     return union_filestore
 
 async def make_new_local_or_remote_filestore(config: Config, filestore_name: str) -> FileStoreModel:
@@ -140,6 +145,8 @@ async def make_new_local_or_remote_filestore(config: Config, filestore_name: str
         children=[local_filestore, remote_filestore],
         write_to_all_children=False,
     )
+    if has_remote_database(config):
+        union_filestore.dolt_remote = config.dolt.default_remote
     return union_filestore
 
 async def get_remote_filestore_uuid(config: Config, filestore_model: SftpFileStoreModel) -> Optional[FileStore.Id]:
