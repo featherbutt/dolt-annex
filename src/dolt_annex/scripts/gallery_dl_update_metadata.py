@@ -75,6 +75,7 @@ class UpdateMetadata(SubCommand):
             as_acm(conn.open_dataset(dataset_schema)) as dataset,
             dataset.with_repo(repo) as dataset_replica,
             # TODO: Update collections too
+            ReplicaWriter.open(dataset, repo, []) as writer,
         ):
             metadata_table = dataset_replica.get_table("metadata")
             submissions_table = dataset_replica.get_table("submissions")
@@ -87,8 +88,8 @@ class UpdateMetadata(SubCommand):
                 source = category_to_source[category]
                 new_metadata_file_key, _ = serialize_metadata(new_metadata, source)
                 if new_metadata_file_key != old_metadata_file_key:
-                    # TODO: Update collections too
-                    await insert_metadata(new_metadata, source, ReplicaWriter(metadata_table, repo))
+                    
+                    await insert_metadata(new_metadata, source, writer)
                     for old_submission_row in submissions_table.get_rows(filters=[
                         TableFilter("source", old_metadata_row["source"]),
                         TableFilter("id", old_metadata_row["id"]),

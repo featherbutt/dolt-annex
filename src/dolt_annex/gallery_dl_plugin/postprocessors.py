@@ -41,7 +41,7 @@ def gallery_dl_post(metadata: PostMetadata):
 
         source.format_post_metadata(metadata)
 
-        context.run(insert_metadata(metadata, source, context.metadata_writer))
+        context.run(insert_metadata(metadata, source, context.writer))
         context.post_metadata_files_processed += 1
     except DoltAnnexApplicationError as e:
         context.exception.set_exception(e)
@@ -65,7 +65,7 @@ async def insert_metadata(metadata: Dict[str, Any], source: GalleryDLSource, wri
     
     table_row = TableRow({"source": source.source_name, "id": metadata["_id"]})
 
-    file_key = await writer.put_file(table_row, bytes_file_source(metadata_bytes, Sha256E, extension="json"))
+    file_key = await writer.put_file("metadata", table_row, bytes_file_source(metadata_bytes, Sha256E, extension="json"))
     metadata["_metadata_file_key"] = file_key
     return file_key
 
@@ -99,7 +99,8 @@ def gallery_dl_prepare(metadata: FileMetadata):
                 pipe = Pipe(context.event_loop)
                 writer = SyncPipeWriter(pipe)
                 context.enqueue_task(
-                    context.submission_writer.put_file(
+                    context.writer.put_file(
+                        "submissions",
                         insert_row,
                         file_source(pipe.open(), key_type, extension=metadata["extension"])
                     )
@@ -117,8 +118,7 @@ def check_skip(source: GalleryDLSource, metadata: FileMetadata) -> bool:
 
     context = _gallery_dl_context.get()
     repo = context.repo
-    submissions = context.submission_writer
-    metadata_ = context.metadata_writer
+    writer = context.writer
 
     # First, if the --skip-download flag is set, we skip all downloads.
     if context.config.skip_download:
@@ -132,9 +132,9 @@ def check_skip(source: GalleryDLSource, metadata: FileMetadata) -> bool:
         TableFilter("metadata_file_key", metadata["_metadata_file_key"]),
         TableFilter("part", page_number),
     ]
-    if (row := submissions.table.get_row(filters=filters)):
+    if (row := writer.root_replica.get_table("submissions").get_row(filters=filters)):
         # We already have this file, skip it. (But add it to collections)
-        context.run(submissions.collections.insert(row))
+        context.run(writer.insert_into_collections("submissions", row))
         return True
 
     # Alternatively, if the source provides a hash in the metadata, we can check to see
@@ -155,7 +155,7 @@ def check_skip(source: GalleryDLSource, metadata: FileMetadata) -> bool:
                             "part": page_number,
                         })
                         
-                        await submissions.put_file(row, data_source)
+                        await writer.put_file("submissions", row, data_source)
                         return True
                 except FileStore.GetFilesNotImplementedError:
                     pass
@@ -163,7 +163,7 @@ def check_skip(source: GalleryDLSource, metadata: FileMetadata) -> bool:
             if not has_keys_in_metadata:
                 # If the source doesn't contain file hashes, it might contain other information
                 # That can tell us if the submission is unchanged from a previous version.
-                for row in metadata_.table.get_rows(filters=[
+                for row in writer.root_replica.get_table("metadata").get_rows(filters=[
                     TableFilter("source", source.source_name),
                     TableFilter("id", metadata["_id"])
                 ]):
@@ -171,7 +171,7 @@ def check_skip(source: GalleryDLSource, metadata: FileMetadata) -> bool:
                     metadata_bytes = await repo.file_store.get_file_bytes(metadata_file_key)
                     existing_metadata = json.loads(metadata_bytes)
                     if source.assume_same_file(metadata, existing_metadata, page_number):
-                        submission_row = submissions.table.get_row(filters=[
+                        submission_row = writer.root_replica.get_table("submissions").get_row(filters=[
                             TableFilter("source", source.source_name),
                             TableFilter("id", metadata["_id"]),
                             TableFilter("metadata_file_key", metadata_file_key),
@@ -185,7 +185,9 @@ def check_skip(source: GalleryDLSource, metadata: FileMetadata) -> bool:
                                 "part": page_number,
                                 "submission_file_key": submission_row["submission_file_key"],
                             })
-                            await submissions.insert(row)
+                            # TODO: The Repo could have child Filestores with their own IDs.
+                            # Obtain all the filestore Ids in the tree that have this key and update all of them.
+                            await writer.insert("submissions", row)
                             return True
             return False
 

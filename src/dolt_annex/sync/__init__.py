@@ -47,7 +47,7 @@ class SyncOperation:
         self.files_moved = 0
         self.pending_exceptions = []
         self.in_flight_keys = {}
-    async def worker_loop(self) -> None:
+    async def worker_loop(self, table_name: str) -> None:
         while True:
             try:
                 item = await self.work_queue.get()
@@ -59,6 +59,7 @@ class SyncOperation:
             key, table_row = item
             try:
                 await self.destination_writer.copy_row(
+                    table_name,
                     self.from_repo,
                     table_row,
                     key,
@@ -70,22 +71,23 @@ class SyncOperation:
             finally:
                 self.work_queue.task_done()
 
-    async def move(self, where: List[TableFilter], batch_size: Optional[int] = None) -> None:
+    async def move(self, table_name: str, where: List[TableFilter], batch_size: Optional[int] = None) -> None:
+        async with self.destination_writer.dataset.with_table(table_name) as table:
+            while True:
+                keys_and_submissions = table.diff_keys(self.from_repo.uuid, self.destination_writer.uuid, where, batch_size)
+                num_results = await self.move_submissions_and_keys(table_name, keys_and_submissions)
+                # Await here so that the next diff sees the updated state
+                await self.work_queue.join()
+                if self.pending_exceptions:
+                    raise ExceptionGroup("exceptions during sync", self.pending_exceptions)
+                await self.destination_writer.root_replica.get_table(table_name).flush()
+                # No more results if we received fewer results than the batch size
+                if batch_size is None or num_results < batch_size:
+                    break
 
-        while True:
-            keys_and_submissions = self.destination_writer.table.table.diff_keys(self.from_repo.uuid, self.destination_writer.uuid, where, batch_size)
-            num_results = await self.move_submissions_and_keys(keys_and_submissions)
-            # Await here so that the next diff sees the updated state
-            await self.work_queue.join()
-            if self.pending_exceptions:
-                raise ExceptionGroup("exceptions during sync", self.pending_exceptions)
-            await self.destination_writer.table.flush()
-            # No more results if we received fewer results than the batch size
-            if batch_size is None or num_results < batch_size:
-                break
-        
-
-    async def move_submissions_and_keys(self, keys_and_submissions: Iterable[Tuple[str, FileKey, TableRow, TableRow]]) -> int:
+    async def move_submissions_and_keys(self, table_name: str, keys_and_submissions: Iterable[Tuple[str, FileKey, TableRow, TableRow]]) -> int:
+        table_replica = self.destination_writer.root_replica.get_table(table_name)
+    
         count = 0
         for diff_type, key, to_table_row, from_table_row in keys_and_submissions:
             count += 1
@@ -93,12 +95,12 @@ class SyncOperation:
                 case "added": 
                     await self.work_queue.put((key, to_table_row))
                 case "removed":
-                    from_table_key = TableRow({ column: from_table_row[column] for column in self.destination_writer.schema.key_columns })
-                    await self.destination_writer.table.remove(from_table_key)
+                    from_table_key = TableRow({ column: from_table_row[column] for column in table_replica.schema.key_columns })
+                    await table_replica.remove(from_table_key)
                 case "modified":
                     await self.work_queue.put((key, to_table_row))
-                    from_table_key = TableRow({ column: from_table_row[column] for column in self.destination_writer.schema.key_columns })
-                    await self.destination_writer.table.remove(from_table_key)
+                    from_table_key = TableRow({ column: from_table_row[column] for column in table_replica.schema.key_columns })
+                    await table_replica.remove(from_table_key)
                 case _:
                     raise ValueError(f"Unknown diff type {diff_type}")
                     
@@ -112,7 +114,8 @@ class SyncOperation:
     async def context_manager(
             cls,
             *,
-            to_table: TableReplica,
+            dataset: ReplicatedDataset,
+            table_name: str,
             from_repo: Repo,
             to_repo: Repo,
             ignore_missing: bool = False,
@@ -120,16 +123,17 @@ class SyncOperation:
             queue_size: Optional[int] = 1000,
     ) -> AsyncGenerator[SyncOperation, None]:
         async with (
-            asyncio.TaskGroup() as workers
+            asyncio.TaskGroup() as workers,
+            ReplicaWriter.open(dataset, to_repo, []) as destination_writer
         ):
             sync_op = cls(
                 from_repo=from_repo,
                 ignore_missing=ignore_missing,
                 queue_size=queue_size,
-                destination_writer=ReplicaWriter(to_table, to_repo),
+                destination_writer=destination_writer,
             )
             for _ in range(num_workers):
-                workers.create_task(sync_op.worker_loop())
+                workers.create_task(sync_op.worker_loop(table_name))
             try:
                 yield sync_op
             finally:
@@ -143,16 +147,17 @@ async def move_dataset(dataset: ReplicatedDataset, from_repo: Repo, to_repo: Rep
     files_moved = 0
     async with (
         dataset.merge_context(from_repo.uuid, to_repo.uuid),
-        dataset.with_repo(to_repo.uuid) as dest_dataset_replica,
     ):
-        for to_table in dest_dataset_replica.get_tables():
+        for table_schema in dataset.schema.tables:
+            table_name = table_schema.name
             async with SyncOperation.context_manager(
-                to_table = to_table,
+                dataset=dataset,
+                table_name = table_name,
                 from_repo=from_repo,
                 to_repo=to_repo,
                 ignore_missing=ignore_missing,
             ) as sync_op:
-                await sync_op.move(where, limit)
+                await sync_op.move(table_name, where, limit)
                 files_moved += sync_op.files_moved
     return files_moved
 

@@ -22,8 +22,7 @@ class GalleryDLContext:
     dataset: ReplicatedDataset
     dataset_replica: DatasetReplica
     event_loop: asyncio.AbstractEventLoop
-    metadata_writer: ReplicaWriter
-    submission_writer: ReplicaWriter
+    writer: ReplicaWriter
     task_group: asyncio.TaskGroup
     exception: asyncio.Future[None]
     stdout: TextIO = sys.stdout
@@ -74,6 +73,9 @@ class GalleryDLContext:
                 collections_metadata_tables.append(collection_dataset.get_table("metadata"))
             collections_submission_tables=CollectionTables(collections_submission_tables)
             collections_metadata_tables=CollectionTables(collections_metadata_tables)
+            writer = await exit_stack.enter_async_context(
+                ReplicaWriter.open(dataset, repo, config.collections)
+            )
             yield cls(
                 config=config,
                 repo=repo,
@@ -82,6 +84,5 @@ class GalleryDLContext:
                 task_group=task_group,
                 dataset=dataset,
                 exception=asyncio.Future(),
-                metadata_writer=ReplicaWriter(metadata_table_replica, repo, collections_metadata_tables),
-                submission_writer=ReplicaWriter(submission_table_replica, repo, collections_submission_tables),
+                writer=writer,
             )

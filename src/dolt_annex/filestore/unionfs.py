@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Generator
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing_extensions import override, Any
 
@@ -108,6 +108,14 @@ class UnionFS(FileStore):
     def delete(self, key: FileKey):
         for child in self.children:
             child.delete(key)
+
+    def all_children(self) -> Generator[FileStore]:
+        """
+        Returns a list of all filestores in the tree rooted at this filestore.
+        """
+        yield self
+        for child in self.children:
+            yield from child.all_children()
 
 class UnionFSModel(FileStoreModel):
     children: list[Named[FileStoreModel]]

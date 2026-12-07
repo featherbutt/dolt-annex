@@ -8,6 +8,7 @@ with the file key as the key and the file contents as the value.
 
 from __future__ import annotations
 
+from collections.abc import Generator
 from contextlib import AsyncExitStack, asynccontextmanager
 import pathlib
 import tarfile
@@ -29,6 +30,7 @@ from dolt_annex.datatypes.locking import FailedToAcquireLock, LockManager, new_l
 from dolt_annex.file_keys import FileKey
 from dolt_annex.filestore.file_handles import ExistingFileHandle
 from dolt_annex.datatypes.file_stream import KnownKeyFileStream, KeyedFileStream, known_key_source_nocheck
+from dolt_annex.replicated_db.interface import ReplicatedDataset
 from dolt_annex.util.tarfile_utils import TarFile
 
 from .base import FileInfo, FileStore, FileStoreError, FileStoreModel
@@ -207,6 +209,12 @@ class ArchiveFS(FileStore):
         """
         self.secondary.delete(key)
 
+    def all_children(self) -> Generator[FileStore]:
+        """
+        Returns a list of all filestores in the tree rooted at this filestore.
+        """
+        yield self
+        yield from self.secondary.all_children()
 class ArchiveFSModel(FileStoreModel):
     root: pathlib.Path | InstanceOf[FileSystem]
     secondary: Named[FileStoreModel]

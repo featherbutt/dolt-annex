@@ -161,6 +161,12 @@ class FileStore(abc.ABC):
         logger.debug(f"alias {old_key} -> {new_key}")
         data_source = known_key_source_nocheck(self.with_file_object(old_key), new_key)
         await self.put_file_object(data_source, overwrite_existing=False)
+
+    def all_children(self) -> Generator[FileStore]:
+        """
+        Returns a list of all filestores in the tree rooted at this filestore.
+        """
+        yield self
     
     class GetFilesNotImplementedError(NotImplementedError):
         pass
