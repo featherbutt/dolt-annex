@@ -160,6 +160,8 @@ async def gallery_dl_download(config: Config, repo: Repo, dataset: Dataset):
     for url in urls:
         async with open_json(gallery_dl_config_file_location) as gallery_dl_config:
             extractor_config = gallery_dl_config["extractor"]
+            if not isinstance(extractor_config, dict):
+                raise ValueError(f"GalleryDL config file as {gallery_dl_config_file_location} is invalid: 'extractor' is not a dictionary.")
             extractor = cast(Optional[Extractor], gallery_dl.extractor.find(url))
             if not extractor:
                 raise ValueError(f"No extractor found for URL: {url}")

@@ -42,7 +42,7 @@ class RepoModel(Loadable, extension="repo", config_dir=pathlib.Path("repos")):
             filestore_model = FileStoreModel.load(name)
             if repo_model is None:
                 if filestore_model is None:
-                    raise ConfigurationError(f"Filestore could be loaded for name {name}")
+                    raise ConfigurationError(f"Filestore could not be loaded for name {name}")
                 else:
                     if filestore_model.uuid is None:
                         raise ValueError(f"Filestore UUID is None for name {name}")
