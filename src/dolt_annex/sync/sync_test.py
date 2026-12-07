@@ -73,8 +73,8 @@ async def test_detect_corruption(
     async with (
         DatabaseConnection.open(setup.config) as conn,
         as_acm(conn.open_dataset(test_dataset_schema)) as dataset,
-        dataset.with_repo(from_repo.uuid) as from_dataset_replica,
-        dataset.with_repo(to_repo.uuid),
+        dataset.with_repo(from_repo) as from_dataset_replica,
+        dataset.with_repo(to_repo),
     ):
         # Add entries to from_repo database
         from_table = from_dataset_replica.get_table("test_table")
@@ -105,8 +105,8 @@ async def test_async_move(
     async with (
         DatabaseConnection.open(test_config) as conn,
         as_acm(conn.open_dataset(test_dataset_schema)) as dataset,
-        dataset.with_repo(from_repo.uuid) as from_dataset_replica,
-        dataset.with_repo(to_repo.uuid),
+        dataset.with_repo(from_repo) as from_dataset_replica,
+        dataset.with_repo(to_repo),
     ):
         # Add entries to from_repo database
         from_table = from_dataset_replica.get_table("test_table")
@@ -155,8 +155,8 @@ async def test_diff_types(
     async with (
         DatabaseConnection.open(test_config) as conn,
         as_acm(conn.open_dataset(test_dataset_schema)) as dataset,
-        dataset.with_repo(from_repo.uuid) as from_dataset_replica,
-        dataset.with_repo(to_repo.uuid) as to_dataset_replica,
+        dataset.with_repo(from_repo) as from_dataset_replica,
+        dataset.with_repo(to_repo) as to_dataset_replica,
     ):
         
         file_bytes = random.randbytes(1024**2) # 1 MB

@@ -77,7 +77,7 @@ class AlterFileKeyType(SubCommand):
             Repo.open(self.config, self.repo) as repo,
             DatabaseConnection.open(self.config) as conn,
             as_acm(conn.open_dataset(dataset_schema)) as dataset,
-            dataset.with_repo(repo.uuid) as dataset_replica,
+            dataset.with_repo(repo) as dataset_replica,
         ):
             TargetFileKeyType = get_file_key_type(self.file_key_type)
             metadata_table = dataset_replica.get_table("metadata")

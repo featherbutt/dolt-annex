@@ -75,15 +75,15 @@ class ReadTable(cli.Application):
             return 1
         base_config: Config = self.parent.config
         if self.collection:
-            repo_id = Collection.must_load(self.collection).uuid
+            filestore = Collection.must_load(self.collection)
         else:
-            repo_id = RepoModel.open(base_config, self.repo).uuid
+            filestore = RepoModel.open(base_config, self.repo).filestore
         dataset_schema = DatasetSchema.must_load(self.dataset)
 
         async with (
             DatabaseConnection.open(base_config) as conn,
             as_acm(conn.open_dataset(dataset_schema)) as dataset,
-            dataset.with_repo(repo_id) as dataset_replica,
+            dataset.with_repo(filestore) as dataset_replica,
         ):
             table = dataset_replica.get_table(self.table_name)
             for row in table.get_rows(columns=self.columns, filters=self.filters):

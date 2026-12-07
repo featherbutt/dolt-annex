@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from abc import abstractmethod
 import abc
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import wraps
@@ -91,10 +91,13 @@ class FileStore(abc.ABC):
 
     uuid: Optional[Id] = None
     content_addressed: bool = True
+    dolt_remote: Optional[str] = None
+    
 
     def __init__(self, model: FileStoreBaseParams):
         self.uuid = model.uuid
         self.content_addressed = model.content_addressed
+        self.dolt_remote = model.dolt_remote
 
     class PutFileResult(typing.NamedTuple):
         file_key: FileKey

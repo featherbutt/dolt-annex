@@ -82,7 +82,7 @@ async def test_alter_file_key_type(tmp_path, setup: EnvironmentForTest):
     async with (
         DatabaseConnection.open(setup.config) as conn,
         as_acm(conn.open_dataset(dataset_schema)) as dataset,
-        dataset.with_repo(setup.local_repo.uuid) as dataset_replica,
+        dataset.with_repo(setup.local_repo) as dataset_replica,
     ):
         metadata_table = dataset_replica.get_table("metadata")
         submissions_table = dataset_replica.get_table("submissions")

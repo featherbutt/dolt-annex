@@ -67,7 +67,7 @@ class DeleteRedundantFiles(SubCommand):
             repo_to_delete_from = await stack.enter_async_context(Repo.open(self.config, self.delete_from))
             conn = await stack.enter_async_context(DatabaseConnection.open(self.config))
             dataset = stack.enter_context(conn.open_dataset(dataset_schema))
-            dataset_replica_to_delete_from = await stack.enter_async_context(dataset.with_repo(repo_to_delete_from.uuid))
+            dataset_replica_to_delete_from = await stack.enter_async_context(dataset.with_repo(repo_to_delete_from))
             table_replica_to_delete_from = dataset_replica_to_delete_from.get_table(self.table_name)
             
             row_iter: Iterable[TableRow]

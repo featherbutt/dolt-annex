@@ -64,12 +64,12 @@ class GalleryDLContext:
             contextlib.AsyncExitStack() as exit_stack,
             asyncio.TaskGroup() as task_group,
         ):
-            dataset_replica = await exit_stack.enter_async_context(dataset.with_repo(repo.uuid))
+            dataset_replica = await exit_stack.enter_async_context(dataset.with_repo(repo))
             submission_table_replica = dataset_replica.get_table("submissions")
             metadata_table_replica = dataset_replica.get_table("metadata")
             
             for collection in config.collections:
-                collection_dataset = await exit_stack.enter_async_context(dataset.with_repo(collection.uuid))
+                collection_dataset = await exit_stack.enter_async_context(dataset.with_repo(collection))
                 collections_submission_tables.append(collection_dataset.get_table("submissions"))
                 collections_metadata_tables.append(collection_dataset.get_table("metadata"))
             collections_submission_tables=CollectionTables(collections_submission_tables)

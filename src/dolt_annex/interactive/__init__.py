@@ -178,7 +178,7 @@ async def gallery_dl_download(config: Config, repo: Repo, dataset: Dataset):
         await dataset.conn.flush()
 
 async def database_search(repo: Repo, dataset: Dataset, http_server: http.HTTPServer):
-    async with dataset.with_repo(repo.uuid) as dataset_replica:
+    async with dataset.with_repo(repo) as dataset_replica:
         table_replica = dataset_replica.get_table("metadata")
         submission_table_replica = dataset_replica.get_table("submissions")
         table_row = await prompt_next_column(table_replica, TableRow({}))

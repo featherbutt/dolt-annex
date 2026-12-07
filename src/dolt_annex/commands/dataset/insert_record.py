@@ -93,7 +93,7 @@ class InsertRecord(cli.Application):
             Repo.open(base_config, self.repo) as filestore,
             DatabaseConnection.open(base_config) as conn,
             as_acm(conn.open_dataset(dataset_schema)) as dataset,
-            dataset.with_repo(filestore.uuid) as dataset_replica,
+            dataset.with_repo(filestore) as dataset_replica,
         ):
             file_bytes = self.file_bytes.encode('utf-8')
             if self.extension == "":

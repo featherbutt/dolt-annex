@@ -65,7 +65,7 @@ class RemoveRecord(cli.Application):
         async with (
             DatabaseConnection.open(base_config) as conn,
             as_acm(conn.open_dataset(dataset_schema)) as dataset,
-            dataset.with_repo(repo.uuid) as dataset_replica,
+            dataset.with_repo(repo.filestore) as dataset_replica,
         ):
             table = dataset_replica.get_table(self.table_name)
             rows = iter(table.get_rows(filters=self.filters))

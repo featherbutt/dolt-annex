@@ -37,7 +37,7 @@ class DownloadSkipped(SubCommand[GalleryDL]):
             Repo.open(self.config, self.parent.repo) as repo,
             DatabaseConnection.open(self.config) as conn,
             as_acm(conn.open_dataset(dataset_schema)) as dataset,
-            dataset.with_repo(repo.uuid) as dataset_replica,
+            dataset.with_repo(repo) as dataset_replica,
         ):
             metadata_table = dataset_replica.get_table("metadata")
             submissions_table = dataset_replica.get_table("submissions")

@@ -28,7 +28,7 @@ async def test_insert_record(tmp_path, setup: EnvironmentForTest):
     async with (
         DatabaseConnection.open(setup.config) as conn,
         as_acm(conn.open_dataset(test_dataset_schema)) as dataset,
-        dataset.with_repo(setup.local_repo.uuid) as dataset_replica,
+        dataset.with_repo(setup.local_repo) as dataset_replica,
     ):
         result_row = dataset_replica.get_table("test_table").get_row(filters=[TableFilter("path", "test_key")])
         assert result_row is not None

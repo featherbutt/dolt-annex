@@ -263,7 +263,7 @@ async def test_source_database(setup: EnvironmentForTest, site: type[GalleryDLSo
         async with (
             DatabaseConnection.open(setup.config) as conn,
             as_acm(conn.open_dataset(dataset_schema)) as dataset,
-            dataset.with_repo(setup.local_repo.uuid) as local_dataset,
+            dataset.with_repo(setup.local_repo) as local_dataset,
         ):
             output = await run_gallery_dl(setup.config, setup.local_repo, dataset, test.post_url.url)
 

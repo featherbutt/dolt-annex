@@ -131,7 +131,7 @@ class Import(cli.Application):
             Repo.open(base_config, self.repo) as repo,
             DatabaseConnection.open(base_config) as conn,
             as_acm(conn.open_dataset(dataset_schema)) as dataset,
-            dataset.with_repo(repo.uuid) as dataset_replica,
+            dataset.with_repo(repo) as dataset_replica,
         ):
             importer = get_importer(*self.importer.split())
             await do_import(dataset_replica, repo, import_config, importer, files_or_directories)

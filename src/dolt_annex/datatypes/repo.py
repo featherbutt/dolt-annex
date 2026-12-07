@@ -102,6 +102,7 @@ class Repo(ContentAddressableStorage):
     type Id = Collection.Id
     name: str
     uuid: Id
+    dolt_remote: Optional[str] = None
     content_addressed: bool = True
 
     @classmethod
@@ -124,4 +125,5 @@ class Repo(ContentAddressableStorage):
                 content_addressed=filestore.content_addressed,
                 name=model.name if model.name is not None else "{default}",
                 uuid=model.uuid,
+                dolt_remote=model.filestore.dolt_remote
             )

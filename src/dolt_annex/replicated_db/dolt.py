@@ -140,8 +140,8 @@ class Dataset(interface.ReplicatedDataset):
         self.conn.dolt.maybe_create_branch(f"{repo}-{self.schema.name}", self.schema.empty_table_ref)
 
     @asynccontextmanager
-    async def with_repo(self, repo: FileStore.Id):
-        yield DatasetReplica(self, repo)
+    async def with_repo(self, filestore: RemoteStorageProtocol):
+        yield DatasetReplica(self, filestore.uuid)
 
     @asynccontextmanager
     async def with_table(self, table_name: str):

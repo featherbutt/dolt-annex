@@ -18,17 +18,19 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Iterable, List, Optional, Self, Tuple
+from typing import TYPE_CHECKING, Iterable, List, Optional, Self, Tuple
 from typing_extensions import Any
 
-from dolt_annex.datatypes.async_types import AsyncContextManager, ContextManager
-from dolt_annex.datatypes.common import TableRow
-from dolt_annex.config.base import Config
-from dolt_annex.datatypes.repo import Repo
-from dolt_annex.datatypes.table import DatasetSchema, FileTableSchema
-from dolt_annex.file_keys.base import FileKey
-from dolt_annex.filestore.base import FileStore
+from dolt_annex.datatypes.collection import RemoteStorageProtocol
 
+if TYPE_CHECKING:
+    from dolt_annex.config.base import Config
+    from dolt_annex.datatypes.async_types import AsyncContextManager, ContextManager
+    from dolt_annex.datatypes.common import TableRow
+    from dolt_annex.datatypes.table import DatasetSchema, FileTableSchema
+    from dolt_annex.file_keys.base import FileKey
+    from dolt_annex.filestore.base import FileStore, FileStoreModel
+    
 @dataclass
 class TableFilter:
     column_name: str
@@ -54,8 +56,10 @@ class ReplicatedDatabase(ABC):
         """
         
 class ReplicatedDataset(ABC):
+    schema: DatasetSchema
+
     @abstractmethod
-    def with_repo(self, repo: FileStore.Id) -> AsyncContextManager[DatasetReplica]:
+    def with_repo(self, filestore: RemoteStorageProtocol) -> AsyncContextManager[DatasetReplica]:
         """
         Return the replica of this dataset from a specific repo.
         """
