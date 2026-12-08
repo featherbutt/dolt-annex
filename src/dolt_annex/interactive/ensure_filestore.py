@@ -101,6 +101,9 @@ async def make_new_remote_filestore(config: Config, filestore_name: str) -> File
         name=filestore_name,
         connection=filestore_conn
     )
+    
+    if has_remote_database(config):
+        filestore_model.dolt_remote = config.dolt.default_remote
 
     try:
         filestore_model.uuid = await get_remote_filestore_uuid(config, filestore_model)
@@ -145,8 +148,6 @@ async def make_new_local_or_remote_filestore(config: Config, filestore_name: str
         children=[local_filestore, remote_filestore],
         write_to_all_children=False,
     )
-    if has_remote_database(config):
-        union_filestore.dolt_remote = config.dolt.default_remote
     return union_filestore
 
 async def get_remote_filestore_uuid(config: Config, filestore_model: SftpFileStoreModel) -> Optional[FileStore.Id]:
