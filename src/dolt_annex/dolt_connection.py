@@ -206,6 +206,7 @@ class DoltSqlServer:
         Raises DoltException if the pull fails or leaves unresolved conflicts (in which case the merge is aborted).
         """
         with self.maybe_create_branch(branch, start_point):
+            self.commit(branch)
             cursor = self.connection.cursor()
             try:
                 cursor.execute("call DOLT_PULL(%s, %s)", (remote_name, branch))
