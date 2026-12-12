@@ -36,6 +36,7 @@ class E621(
             "search_tags",
             "vote",
             "updated_at",
+            "change_seq",
         ]
 
     @override
