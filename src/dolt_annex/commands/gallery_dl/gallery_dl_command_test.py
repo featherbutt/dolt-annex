@@ -22,11 +22,11 @@ async def test_gallery_dl(tmp_path, setup):
     )
     await run(
         args=["dolt-annex", "dataset", "read-table", "--dataset", "gallery-dl", "--table-name", "submissions"],
-        expected_output_contains='{"source": "e621.net", "id": 3165771, "metadata_file_key": "SHA256E-s3621--db75c7e1f91a209049cdb2112c3e584314025cab89f602989185046553a2cc6a.json", "part": 1, "submission_file_key": "MD5_HSe-e08ee9f696b0c992be729298d0d6a58b--s4369998.png"}'
+        expected_output_contains='{"source": "e621.net", "id": 3165771, "metadata_file_key": "SHA256E-s3598--7b2f7eb2fdb1c770f87e811912c330f4f2b195dddc686219b7a7e27e47649bf0.json", "part": 1, "submission_file_key": "MD5_HSe-e08ee9f696b0c992be729298d0d6a58b--s4369998.png"}'
     )
     await run(
         args=["dolt-annex", "dataset", "read-table", "--dataset", "gallery-dl", "--table-name", "submissions", "--collection", "favorites"],
-        expected_output_contains='{"source": "e621.net", "id": 3165771, "metadata_file_key": "SHA256E-s3621--db75c7e1f91a209049cdb2112c3e584314025cab89f602989185046553a2cc6a.json", "part": 1, "submission_file_key": "MD5_HSe-e08ee9f696b0c992be729298d0d6a58b--s4369998.png"}'
+        expected_output_contains='{"source": "e621.net", "id": 3165771, "metadata_file_key": "SHA256E-s3598--7b2f7eb2fdb1c770f87e811912c330f4f2b195dddc686219b7a7e27e47649bf0.json", "part": 1, "submission_file_key": "MD5_HSe-e08ee9f696b0c992be729298d0d6a58b--s4369998.png"}'
     )
     await run(
         args=["dolt-annex", "dataset", "read-table", "--dataset", "gallery-dl", "--table-name", "submissions", "--collection", "empty"],

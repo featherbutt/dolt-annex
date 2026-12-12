@@ -37,6 +37,7 @@ class E621(
             "vote",
             "updated_at",
             "change_seq",
+            "verified",
         ]
 
     @override

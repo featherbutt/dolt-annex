@@ -196,7 +196,7 @@ tests: dict[type[GalleryDLSource], SourceTests] = {
                 rows=[TableRow(
                     file_key=MD5HSe(key=b"MD5_HSe-e08ee9f696b0c992be729298d0d6a58b--s4369998.png"),
                     part=1,
-                    metadata_file_key=Sha256E(key=b"SHA256E-s3621--db75c7e1f91a209049cdb2112c3e584314025cab89f602989185046553a2cc6a.json"),
+                    metadata_file_key=Sha256E(key=b"SHA256E-s3598--7b2f7eb2fdb1c770f87e811912c330f4f2b195dddc686219b7a7e27e47649bf0.json"),
                 )],
             )
         ],
