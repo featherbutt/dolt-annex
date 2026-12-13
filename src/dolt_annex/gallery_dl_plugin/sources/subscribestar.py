@@ -25,6 +25,5 @@ class SubscribeStar(
     
     def id(self, metadata: dict[str, Any]) -> str:
         """A unique identifier for the post."""
-        print(metadata)
         return str(metadata["post_id"])
 

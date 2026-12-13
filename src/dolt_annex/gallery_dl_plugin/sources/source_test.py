@@ -5,6 +5,7 @@ import contextlib
 import contextvars
 from dataclasses import dataclass, field
 import difflib
+import inspect
 import io
 import json
 import logging
@@ -14,18 +15,24 @@ from typing import Any
 from typing_extensions import Optional
 
 import gallery_dl
+import gallery_dl.extractor
 import pytest
 
 from dolt_annex.datatypes.async_utils import as_acm
 from dolt_annex.file_keys import Sha256E
 from dolt_annex.file_keys.base import FileKey, MD5HSe
 from dolt_annex.gallery_dl_plugin import make_default_schema, run_gallery_dl
+from dolt_annex.gallery_dl_plugin.sources import category_to_source
+from dolt_annex.gallery_dl_plugin.sources.ao3 import AO3
 from dolt_annex.gallery_dl_plugin.sources.base import GalleryDLSource
 from dolt_annex.gallery_dl_plugin.sources.e621 import E621
 from dolt_annex.gallery_dl_plugin.sources.furaffinity import Furaffinity
+from dolt_annex.gallery_dl_plugin.sources.gelbooru import Gelbooru
 from dolt_annex.gallery_dl_plugin.sources.inkbunny import Inkbunny
+from dolt_annex.gallery_dl_plugin.sources.itaku import Itaku
 from dolt_annex.gallery_dl_plugin.sources.nhentai import NHentai
 from dolt_annex.gallery_dl_plugin.sources.pixiv import Pixiv
+from dolt_annex.gallery_dl_plugin.sources.subscribestar import SubscribeStar
 from dolt_annex.replicated_db.dolt import DatabaseConnection
 from dolt_annex.util.test_util import EnvironmentForTest
 
@@ -94,6 +101,8 @@ class SourceTests:
     """All tests for a particular source."""
     metadata_tests: list[MetadataTest] = field(default_factory=list)
     import_tests: list[ImportTest] = field(default_factory=list)
+    untested_subcategories: dict[str, str] = field(default_factory=dict)
+    untested_import_reason: Optional[str] = None
 
 
 tests: dict[type[GalleryDLSource], SourceTests] = {
@@ -116,6 +125,7 @@ tests: dict[type[GalleryDLSource], SourceTests] = {
                 ],
             ),
         ],
+        untested_import_reason="Blocked by Cloudflare in CI; no golden import snapshot recorded yet",
     ),
     Pixiv: SourceTests(
         metadata_tests=[
@@ -144,6 +154,9 @@ tests: dict[type[GalleryDLSource], SourceTests] = {
                 )],
             ),
         ],
+        untested_subcategories={
+            "user": "Dispatches to artworks subcategory; exercised via https://www.pixiv.net/en/users/39130",
+        },
     ),
     Inkbunny: SourceTests(
         metadata_tests=[
@@ -172,6 +185,9 @@ tests: dict[type[GalleryDLSource], SourceTests] = {
                 ],
             ),
         ],
+        untested_subcategories={
+            "unread": "Requires an authenticated account's unread submissions feed",
+        },
     ),
     NHentai: SourceTests(
         metadata_tests=[
@@ -216,13 +232,65 @@ tests: dict[type[GalleryDLSource], SourceTests] = {
             ),
         ],
     ),
+    Itaku: SourceTests(
+        metadata_tests=[
+            MetadataTest(
+                test_id="111817",
+                post_url=SourceUrl("image", "https://itaku.ee/images/111817"),
+                urls=[
+                    SourceUrl("gallery", "https://itaku.ee/profile/piku/gallery"),
+                ],
+            ),
+            MetadataTest(
+                test_id="23762",
+                post_url=SourceUrl("post", "https://itaku.ee/posts/23762"),
+                urls=[
+                    SourceUrl("posts", "https://itaku.ee/profile/piku/posts"),
+                ],
+            ),
+        ],
+        untested_import_reason="Itaku uses per-file metadata which currently raises NotImplementedError in gallery_dl_import",
+    ),
+    AO3: SourceTests(
+        metadata_tests=[
+            MetadataTest(
+                test_id="1388040",
+                post_url=SourceUrl("work", "https://archiveofourown.org/works/1388040"),
+                urls=[
+                    SourceUrl("tag", "https://archiveofourown.org/tags/Original%20Work/works"),
+                    SourceUrl("search", "https://archiveofourown.org/works/search?work_search%5Bquery%5D=1388040"),
+                ],
+            ),
+        ],
+        untested_import_reason="AO3 aggressively rate-limits unauthenticated requests (429 / timeouts); no golden snapshot recorded yet",
+    ),
+    Gelbooru: SourceTests(
+        untested_subcategories={
+            "tag": "Gelbooru API requires api-key and user-id authentication; only tag subcategory is supported",
+        },
+        untested_import_reason="Gelbooru API requires api-key and user-id authentication",
+    ),
+    SubscribeStar: SourceTests(
+        untested_subcategories={
+            "user-adult": "Requires subscriber login/cookies",
+        },
+        untested_import_reason="Requires subscriber login/cookies",
+    ),
 }
 
-# Sources that require authentication are skipped in CI
+# Sources that require authentication or are blocked/rate-limited in CI
 skipped_sources = [
     Pixiv,
     Furaffinity,  # CI fails due to Cloudflare, but may work when run locally
+    AO3,          # Rate-limited (429 / timeouts) without authentication
+    Gelbooru,     # Requires api-key and user-id
+    SubscribeStar,  # Requires subscriber login/cookies
 ]
+
+# Dynamic subcategories constructed at runtime by gallery-dl extractors (verified via extractor.find)
+DYNAMIC_SUBCATEGORY_PROBES: dict[tuple[str, str], str] = {
+    ("subscribestar", "user-adult"): "https://subscribestar.adult/example",
+}
 
 
 def _preview(value: Any, max_len: int = 160) -> str:
@@ -639,3 +707,108 @@ async def test_hash_in_metadata(setup: EnvironmentForTest):
         assert output.submission_files_processed == 0, (
             f"Expected to process 0 submission files, but processed {output.submission_files_processed}"
         )
+
+
+def test_all_registered_sources_have_test_config():
+    """Ensure every source registered in category_to_source is accounted for in source_test.py."""
+    registered_classes = {type(source) for source in category_to_source.values()}
+    configured_classes = set(tests.keys())
+
+    missing = sorted(cls.__name__ for cls in registered_classes - configured_classes)
+    extra = sorted(cls.__name__ for cls in configured_classes - registered_classes)
+    assert not missing, f"Registered sources missing from source_test.tests: {missing}"
+    assert not extra, f"Unregistered sources present in source_test.tests: {extra}"
+
+    for site, source_tests in tests.items():
+        if not source_tests.import_tests:
+            assert source_tests.untested_import_reason, (
+                f"Source {site.source_name} has no import_tests and no untested_import_reason"
+            )
+        else:
+            assert not source_tests.untested_import_reason, (
+                f"Source {site.source_name} defines both import_tests and untested_import_reason"
+            )
+
+
+@pytest.mark.parametrize(("category", "source"), list(category_to_source.items()), ids=list(category_to_source.keys()))
+def test_all_supported_subcategories_are_accounted_for(category: str, source: GalleryDLSource):
+    """Ensure every supported subcategory for a source is either tested or explicitly marked untested."""
+    site = type(source)
+    source_tests = tests[site]
+    supported = set(source.supported_subcategories())
+
+    tested: set[str] = set()
+    for metadata_test in source_tests.metadata_tests:
+        tested.add(metadata_test.post_url.subcategory)
+        for url in metadata_test.urls:
+            tested.add(url.subcategory)
+
+    untested = set(source_tests.untested_subcategories.keys())
+
+    missing = sorted(supported - (tested | untested))
+    extra_tested = sorted(tested - supported)
+    extra_untested = sorted(untested - supported)
+    overlap = sorted(tested & untested)
+
+    assert not missing, f"{site.source_name}: supported subcategories missing from tests: {missing}"
+    assert not extra_tested, f"{site.source_name}: metadata_tests use unsupported subcategories: {extra_tested}"
+    assert not extra_untested, f"{site.source_name}: untested_subcategories contains unsupported entries: {extra_untested}"
+    assert not overlap, f"{site.source_name}: subcategories are both tested and marked untested: {overlap}"
+
+
+@pytest.mark.parametrize(("category", "source"), list(category_to_source.items()), ids=list(category_to_source.keys()))
+def test_supported_subcategories_exist_in_gallery_dl(category: str, source: GalleryDLSource):
+    """Verify every declared subcategory exists in the installed version of gallery-dl."""
+    extractor_mod = inspect.getmodule(source.extractor)
+    assert extractor_mod is not None, f"Could not resolve extractor module for {source.source_name}"
+
+    valid_subcategories: set[str] = set()
+    for _, cls in inspect.getmembers(extractor_mod, inspect.isclass):
+        if issubclass(cls, gallery_dl.extractor.common.Extractor) and getattr(cls, "subcategory", ""):
+            if cls.category == category or (
+                cls.category == "" and cls.basecategory == source.extractor.basecategory
+            ):
+                valid_subcategories.add(cls.subcategory)
+
+    invalid: list[str] = []
+    for subcat in source.supported_subcategories():
+        if subcat in valid_subcategories:
+            continue
+        probe_url = DYNAMIC_SUBCATEGORY_PROBES.get((category, subcat))
+        if probe_url is not None:
+            extractor = gallery_dl.extractor.find(probe_url)
+            if extractor is not None and extractor.category == category and extractor.subcategory == subcat:
+                continue
+        invalid.append(subcat)
+
+    assert not invalid, (
+        f"{source.source_name} declares subcategories not found in gallery-dl {gallery_dl.__version__}: {invalid}\n"
+        f"Available subcategories in {extractor_mod.__name__}: {sorted(valid_subcategories)}"
+    )
+
+
+def test_all_configured_urls_match_gallery_dl_extractor():
+    """Verify offline that every test URL still matches the expected gallery-dl extractor category."""
+    failures: list[str] = []
+    for site, source_tests in tests.items():
+        all_urls: list[SourceUrl] = []
+        for metadata_test in source_tests.metadata_tests:
+            all_urls.append(metadata_test.post_url)
+            all_urls.extend(metadata_test.urls)
+        for import_test in source_tests.import_tests:
+            all_urls.append(import_test.post_url)
+
+        for source_url in all_urls:
+            extractor = gallery_dl.extractor.find(source_url.url)
+            if extractor is None:
+                failures.append(f"{site.source_name}: no gallery-dl extractor matched {source_url.url}")
+                continue
+            matched_source = category_to_source.get(extractor.category)
+            if type(matched_source) is not site:
+                failures.append(
+                    f"{site.source_name}: {source_url.url} matched category {extractor.category!r} "
+                    f"({type(matched_source).__name__ if matched_source else None}), expected {site.__name__}"
+                )
+
+    assert not failures, "Configured test URLs failed extractor matching:\n  " + "\n  ".join(failures)
+

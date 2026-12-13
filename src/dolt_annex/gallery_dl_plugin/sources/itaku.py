@@ -16,7 +16,7 @@ class Itaku(
 
     @override
     def supported_subcategories(self) -> list[str]:
-        return ["post", "posts", "image", "images"]
+        return ["post", "posts", "image", "gallery"]
 
     @override
     def updated_date(self, metadata: dict[str, Any]) -> Any:

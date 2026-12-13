@@ -16,7 +16,7 @@ class Pixiv(
 
     @override
     def supported_subcategories(self) -> list[str]:
-        return ["artworks", "user", "tags", "work", "search"]
+        return ["artworks", "user", "work", "search"]
     
     @override
     def fields_to_remove(self) -> PathSelector:
