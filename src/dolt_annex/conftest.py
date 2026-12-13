@@ -28,6 +28,18 @@ from dolt_annex.filestore.memory import MemoryFSModel
 from dolt_annex.datatypes.file_stream import bytes_file_source
 from dolt_annex.util.test_util import EnvironmentForTest
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--update-snapshots",
+        action="store_true",
+        default=False,
+        help="Update golden metadata snapshot files in gallery-dl source tests",
+    )
+
+@pytest.fixture
+def update_snapshots(request: pytest.FixtureRequest) -> bool:
+    return bool(request.config.getoption("--update-snapshots"))
+
 @pytest.fixture(params=[pytest.param({}, id="")])
 def filestore_config(request) -> FilestoreConfig:
     return FilestoreConfig(**request.param)

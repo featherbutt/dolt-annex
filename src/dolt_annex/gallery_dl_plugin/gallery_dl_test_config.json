@@ -1,5 +1,6 @@
 {
     "extractor": {
+		"archive": null,
 		"path-metadata": "_path_metadata",
 		"postprocessors": [
 			{
