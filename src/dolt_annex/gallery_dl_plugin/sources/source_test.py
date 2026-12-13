@@ -103,6 +103,7 @@ class SourceTests:
     import_tests: list[ImportTest] = field(default_factory=list)
     untested_subcategories: dict[str, str] = field(default_factory=dict)
     untested_import_reason: Optional[str] = None
+    markers: list[pytest.MarkDecorator] = field(default_factory=list)
 
 
 tests: dict[type[GalleryDLSource], SourceTests] = {
@@ -126,6 +127,7 @@ tests: dict[type[GalleryDLSource], SourceTests] = {
             ),
         ],
         untested_import_reason="Blocked by Cloudflare in CI; no golden import snapshot recorded yet",
+        markers=[pytest.mark.cloudflare],
     ),
     Pixiv: SourceTests(
         metadata_tests=[
@@ -157,6 +159,7 @@ tests: dict[type[GalleryDLSource], SourceTests] = {
         untested_subcategories={
             "user": "Dispatches to artworks subcategory; exercised via https://www.pixiv.net/en/users/39130",
         },
+        markers=[pytest.mark.auth],
     ),
     Inkbunny: SourceTests(
         metadata_tests=[
@@ -263,29 +266,23 @@ tests: dict[type[GalleryDLSource], SourceTests] = {
             ),
         ],
         untested_import_reason="AO3 aggressively rate-limits unauthenticated requests (429 / timeouts); no golden snapshot recorded yet",
+        markers=[pytest.mark.rate_limited],
     ),
     Gelbooru: SourceTests(
         untested_subcategories={
             "tag": "Gelbooru API requires api-key and user-id authentication; only tag subcategory is supported",
         },
         untested_import_reason="Gelbooru API requires api-key and user-id authentication",
+        markers=[pytest.mark.auth],
     ),
     SubscribeStar: SourceTests(
         untested_subcategories={
             "user-adult": "Requires subscriber login/cookies",
         },
         untested_import_reason="Requires subscriber login/cookies",
+        markers=[pytest.mark.auth],
     ),
 }
-
-# Sources that require authentication or are blocked/rate-limited in CI
-skipped_sources = [
-    Pixiv,
-    Furaffinity,  # CI fails due to Cloudflare, but may work when run locally
-    AO3,          # Rate-limited (429 / timeouts) without authentication
-    Gelbooru,     # Requires api-key and user-id
-    SubscribeStar,  # Requires subscriber login/cookies
-]
 
 # Dynamic subcategories constructed at runtime by gallery-dl extractors (verified via extractor.find)
 DYNAMIC_SUBCATEGORY_PROBES: dict[tuple[str, str], str] = {
@@ -402,14 +399,17 @@ def get_metadata(
     test_id: str,
     subcategory: Optional[str] = None,
     max_posts: int = DEFAULT_MAX_POSTS,
+    auth_config_path: Optional[pathlib.Path] = None,
 ) -> dict[str, Any]:
     plugin_dir = pathlib.Path(__file__).parent.parent
     base_config_path = plugin_dir / "gallery_dl_config.json"
     test_config_path = plugin_dir / "gallery_dl_test_config.json"
 
-    # -N file:id skips downloading media files since we only care about post metadata
+    # --ignore-config prevents user-global ~/.config/gallery-dl/config.json from leaking into tests.
+    # -N file:id skips downloading media files since we only care about post metadata.
     new_argv = [
         "gallery-dl",
+        "--ignore-config",
         "--warning",
         "-N",
         "file:id",
@@ -417,8 +417,10 @@ def get_metadata(
         str(base_config_path),
         "--config",
         str(test_config_path),
-        url,
     ]
+    if auth_config_path is not None:
+        new_argv += ["--config", str(auth_config_path)]
+    new_argv.append(url)
 
     gallery_dl_test_context = GalleryDLTestContext(target_post_id=test_id, max_posts=max_posts)
     stderr_buf = io.StringIO()
@@ -492,7 +494,7 @@ def _metadata_test_params():
                         metadata_test,
                         url,
                         id=param_id,
-                        marks=[pytest.mark.xdist_group(site.source_name)],
+                        marks=[pytest.mark.xdist_group(site.source_name), *source_tests.markers],
                     )
                 )
     return params
@@ -508,33 +510,38 @@ def _import_test_params():
                     site,
                     import_test,
                     id=param_id,
-                    marks=[pytest.mark.xdist_group(site.source_name)],
+                    marks=[pytest.mark.xdist_group(site.source_name), *source_tests.markers],
                 )
             )
     return params
 
 
+@pytest.mark.live
 @pytest.mark.parametrize(("site", "metadata_test", "url"), _metadata_test_params())
 def test_source_metadata(
     temp_dir: pathlib.Path,
+    gallery_dl_auth_config: Optional[pathlib.Path],
     site: type[GalleryDLSource],
     metadata_test: MetadataTest,
     url: SourceUrl,
 ):
     """Test that we can download metadata for a post from multiple subcategories with identical results."""
-    if site in skipped_sources:
-        pytest.skip(f"Source {site.source_name} is skipped since it requires authentication or is blocked in CI")
-
     cache_key = (site.source_name, metadata_test.test_id, metadata_test.post_url.url)
     if cache_key not in _post_metadata_cache:
         _post_metadata_cache[cache_key] = get_metadata(
             metadata_test.post_url.url,
             metadata_test.test_id,
             metadata_test.post_url.subcategory,
+            auth_config_path=gallery_dl_auth_config,
         )
     post = _post_metadata_cache[cache_key]
 
-    subcategory_post = get_metadata(url.url, metadata_test.test_id, url.subcategory)
+    subcategory_post = get_metadata(
+        url.url,
+        metadata_test.test_id,
+        url.subcategory,
+        auth_config_path=gallery_dl_auth_config,
+    )
     if subcategory_post != post:
         diff = format_json_diff(
             post,
@@ -548,20 +555,20 @@ def test_source_metadata(
         )
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("site", "import_test"), _import_test_params())
 async def test_source_database(
     setup: EnvironmentForTest,
     update_snapshots: bool,
+    gallery_dl_auth_config: Optional[pathlib.Path],
     site: type[GalleryDLSource],
     import_test: ImportTest,
 ):
     """Test that we can import a post and that its files and metadata match expectations."""
-    if site in skipped_sources:
-        pytest.skip(f"Source {site.source_name} is skipped since it requires authentication or is blocked in CI")
-
     dataset_schema = make_default_schema("gallery-dl")
     stderr_buf = io.StringIO()
+    extra_configs = (gallery_dl_auth_config,) if gallery_dl_auth_config is not None else ()
 
     async with (
         DatabaseConnection.open(setup.config) as conn,
@@ -569,7 +576,14 @@ async def test_source_database(
         dataset.with_repo(setup.local_repo) as local_dataset,
     ):
         with contextlib.redirect_stderr(stderr_buf):
-            output = await run_gallery_dl(setup.config, setup.local_repo, dataset, import_test.post_url.url)
+            output = await run_gallery_dl(
+                setup.config,
+                setup.local_repo,
+                dataset,
+                import_test.post_url.url,
+                ignore_default_config=True,
+                extra_config_paths=extra_configs,
+            )
 
         captured_logs = stderr_buf.getvalue().strip()
         log_suffix = f"\ngallery-dl stderr:\n{captured_logs}" if captured_logs else ""
@@ -670,6 +684,7 @@ async def test_source_database(
                 )
 
 
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_hash_in_metadata(setup: EnvironmentForTest):
     """
@@ -688,7 +703,13 @@ async def test_hash_in_metadata(setup: EnvironmentForTest):
         DatabaseConnection.open(setup.config) as conn,
         as_acm(conn.open_dataset(dataset_schema)) as dataset,
     ):
-        output = await run_gallery_dl(setup.config, setup.local_repo, dataset, "https://inkbunny.net/s/3783696")
+        output = await run_gallery_dl(
+            setup.config,
+            setup.local_repo,
+            dataset,
+            "https://inkbunny.net/s/3783696",
+            ignore_default_config=True,
+        )
 
         assert output.exit_code == 0, f"Expected exit code 0, got {output.exit_code}"
         assert output.post_metadata_files_processed == 1, (
@@ -698,7 +719,13 @@ async def test_hash_in_metadata(setup: EnvironmentForTest):
             f"Expected to process 2 submission files, but processed {output.submission_files_processed}"
         )
 
-        output = await run_gallery_dl(setup.config, setup.local_repo, dataset, "https://e621.net/posts/6086319")
+        output = await run_gallery_dl(
+            setup.config,
+            setup.local_repo,
+            dataset,
+            "https://e621.net/posts/6086319",
+            ignore_default_config=True,
+        )
 
         assert output.exit_code == 0, f"Expected exit code 0, got {output.exit_code}"
         assert output.post_metadata_files_processed == 1, (

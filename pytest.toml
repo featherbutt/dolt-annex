@@ -1,6 +1,6 @@
 [pytest]
 minversion = "9.0"
-addopts = ["-ra", "-q", "-n", "auto"]
+addopts = ["-ra", "-q", "-n", "auto", "--dist=loadgroup"]
 testpaths = [
     "tests",
     "src",

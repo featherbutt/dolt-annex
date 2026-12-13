@@ -6,6 +6,7 @@ gallery-dl integration for dolt-annex.
 """
 
 import asyncio
+from collections.abc import Sequence
 import contextlib
 import contextvars
 from dataclasses import dataclass
@@ -74,6 +75,8 @@ async def run_gallery_dl(
     *args,
     username: str | None = None,
     password: str | None = None,
+    ignore_default_config: bool = False,
+    extra_config_paths: Sequence[Path] = (),
 ) -> GalleryDLOutput:
     def gdl_log_level_flags(log_level: str) -> list[str]:
         match log_level.upper():
@@ -89,9 +92,14 @@ async def run_gallery_dl(
                 return []
 
     gallery_dl_config: GalleryDLConfig = config.gallery_dl
-    sys_args = gdl_args + gdl_log_level_flags(config.log_level)
-    if gallery_dl_config_file_location.exists():
+    sys_args = ["gallery-dl"]
+    if ignore_default_config:
+        sys_args.append("--ignore-config")
+    sys_args += gdl_args[1:] + gdl_log_level_flags(config.log_level)
+    if not ignore_default_config and gallery_dl_config_file_location.exists():
         sys_args += ["--config", str(gallery_dl_config_file_location)]
+    for extra_config_path in extra_config_paths:
+        sys_args += ["--config", str(extra_config_path)]
     if username:
         sys_args += ["--username", username]
     if password:

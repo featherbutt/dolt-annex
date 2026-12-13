@@ -5,10 +5,11 @@
 This module contains pytest fixtures for setting up tests.
 """
 
+import os
 import pathlib
 import shutil
 import contextlib
-from typing import AsyncGenerator, Iterable
+from typing import AsyncGenerator, Iterable, Optional
 from uuid import UUID
 
 from plumbum import local
@@ -35,10 +36,74 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=False,
         help="Update golden metadata snapshot files in gallery-dl source tests",
     )
+    parser.addoption(
+        "--run-auth",
+        action="store_true",
+        default=False,
+        help="Run live gallery-dl source tests that require authentication",
+    )
+    parser.addoption(
+        "--run-cloudflare",
+        action="store_true",
+        default=False,
+        help="Run live gallery-dl source tests for sites behind Cloudflare/WAF",
+    )
+    parser.addoption(
+        "--run-rate-limited",
+        action="store_true",
+        default=False,
+        help="Run live gallery-dl source tests for sites that rate-limit unauthenticated requests",
+    )
+    parser.addoption(
+        "--gallery-dl-config",
+        action="store",
+        default=os.environ.get("GALLERY_DL_CONFIG"),
+        help="Path to a gallery-dl config file with credentials/cookies for live tests (or set GALLERY_DL_CONFIG)",
+    )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line("markers", "live: tests that make live network requests to external websites")
+    config.addinivalue_line("markers", "auth: live tests that require site credentials or cookies")
+    config.addinivalue_line("markers", "cloudflare: live tests for sites blocked by Cloudflare/WAF in CI")
+    config.addinivalue_line("markers", "rate_limited: live tests for sites that rate-limit unauthenticated requests")
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    has_auth_config = bool(config.getoption("--gallery-dl-config"))
+    run_auth = bool(config.getoption("--run-auth")) or has_auth_config
+    run_cloudflare = bool(config.getoption("--run-cloudflare"))
+    run_rate_limited = bool(config.getoption("--run-rate-limited")) or run_auth
+
+    skip_auth = pytest.mark.skip(reason="requires site authentication (pass --run-auth or --gallery-dl-config)")
+    skip_cloudflare = pytest.mark.skip(reason="blocked by Cloudflare in CI (pass --run-cloudflare to run locally)")
+    skip_rate_limited = pytest.mark.skip(
+        reason="rate-limited without authentication (pass --run-rate-limited or --gallery-dl-config)"
+    )
+
+    for item in items:
+        if "auth" in item.keywords and not run_auth:
+            item.add_marker(skip_auth)
+        if "cloudflare" in item.keywords and not run_cloudflare:
+            item.add_marker(skip_cloudflare)
+        if "rate_limited" in item.keywords and not run_rate_limited:
+            item.add_marker(skip_rate_limited)
+
 
 @pytest.fixture
 def update_snapshots(request: pytest.FixtureRequest) -> bool:
     return bool(request.config.getoption("--update-snapshots"))
+
+
+@pytest.fixture
+def gallery_dl_auth_config(request: pytest.FixtureRequest) -> Optional[pathlib.Path]:
+    raw = request.config.getoption("--gallery-dl-config")
+    if not raw:
+        return None
+    path = pathlib.Path(raw).expanduser().resolve()
+    if not path.exists():
+        pytest.fail(f"--gallery-dl-config path does not exist: {path}")
+    return path
 
 @pytest.fixture(params=[pytest.param({}, id="")])
 def filestore_config(request) -> FilestoreConfig:
