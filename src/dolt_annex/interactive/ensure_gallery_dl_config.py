@@ -25,8 +25,9 @@ async def ensure_gallery_dl_config():
             f"Would you like to use your cookies from a browser? This will allow {PROGNAME} to authenticate with many websites.",
             [
                 Choice(name="Firefox", value="firefox"),
-                Choice(name="Chrome", value="chrome"),
-                Choice(name="Chromium", value="chromium"),
+                # # Newer versions of Chromium browsers encrypt their cookies by default, so this would not work.
+                # Choice(name="Chrome", value="chrome"),
+                # Choice(name="Chromium", value="chromium"),
                 Choice(name="Safari", value="safari"),
                 Choice(name="Do not use cookies", value=None)
             ]
