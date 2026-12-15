@@ -23,10 +23,14 @@
 				"name": "python",
 				"event": "after",
 				"function": "dolt_annex:gallery_dl_after"
+			},
+			{
+				"name": "python",
+				"event": "post-after",
+				"function": "dolt_annex:gallery_dl_post_after"
 			}
 		],
         "itaku": {
-            "image-unique": true,
             "include": "all"
         },
 		"ao3": {

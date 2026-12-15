@@ -18,8 +18,17 @@ from dolt_annex.constants import PROGNAME
 from dolt_annex.datatypes.errors import DoltAnnexApplicationError
 
 # gallery-dl postprocessor callbacks must be in the top level package, so we import them here
-from .gallery_dl_plugin.postprocessors import gallery_dl_post, gallery_dl_prepare, gallery_dl_after
-from .gallery_dl_plugin.test_postprocessors import gallery_dl_post_test
+from .gallery_dl_plugin.postprocessors import (
+    gallery_dl_after,
+    gallery_dl_post,
+    gallery_dl_post_after,
+    gallery_dl_prepare,
+)
+from .gallery_dl_plugin.test_postprocessors import (
+    gallery_dl_post_after_test,
+    gallery_dl_post_test,
+    gallery_dl_prepare_test,
+)
 
 Application.subcommand("init", init.Init)
 Application.subcommand("sync", sync.Sync)
@@ -59,7 +68,15 @@ async def async_main():
             print(f"Error: {exc}")
         sys.exit(1)
 
-__all__ = ["gallery_dl_post", "gallery_dl_prepare", "gallery_dl_after", "gallery_dl_post_test"]
+__all__ = [
+    "gallery_dl_post",
+    "gallery_dl_post_after",
+    "gallery_dl_prepare",
+    "gallery_dl_after",
+    "gallery_dl_post_test",
+    "gallery_dl_prepare_test",
+    "gallery_dl_post_after_test",
+]
 
 if __name__ == "__main__":
     main()

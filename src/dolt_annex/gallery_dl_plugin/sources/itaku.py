@@ -1,16 +1,17 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
+import copy
 import gallery_dl.extractor.itaku
-from typing_extensions import Any, Iterable, override
+from typing_extensions import Any, override
 
-from dolt_annex.datatypes.common import TableRow
-from .base import GalleryDLSource, mutate_remove_fields
+from .base import FileMetadata, GalleryDLSource, PathSelector, PostMetadata, mutate_remove_fields
+
 
 class Itaku(
     GalleryDLSource,
-    source_name = "itaku.ee",
-    extractor=gallery_dl.extractor.itaku.ItakuExtractor
+    source_name="itaku.ee",
+    extractor=gallery_dl.extractor.itaku.ItakuExtractor,
 ):
     """Support for itaku.ee"""
 
@@ -19,14 +20,22 @@ class Itaku(
         return ["post", "posts", "image", "gallery"]
 
     @override
-    def updated_date(self, metadata: dict[str, Any]) -> Any:
-        return metadata.get("date_edited") or metadata.get("date_added")
+    def source_name_for_metadata(self, metadata: dict[str, Any]) -> str:
+        subcategory = metadata.get("subcategory")
+        if subcategory in ("post", "posts"):
+            return "itaku.ee/posts"
+        if subcategory in ("image", "gallery"):
+            return "itaku.ee/images"
+        if "image" in metadata or "sections" in metadata:
+            return "itaku.ee/images"
+        return "itaku.ee/posts"
 
     @override
-    def fields_to_remove(self) -> list[str | list[str]]:
+    def fields_to_remove(self) -> PathSelector:
         return [
             "liked_by_you",
             "num_likes",
+            "hotness_score",
             "too_mature",
             "blacklisted",
             "bookmarked_by_you",
@@ -38,44 +47,44 @@ class Itaku(
             # Some endpoints only return regular and xl images. Removing large makes the output consistent.
             "image_lg",
             "num_too_mature_imgs",
-            ["folders", "num_posts"],
+            ("folders", "num_posts"),
         ]
 
     @override
-    def format_post_metadata(self, metadata: dict[str, Any]):
-        super().format_post_metadata(metadata)
+    def defer_post_metadata(self, metadata: PostMetadata) -> bool:
+        return metadata.get("subcategory") in ("post", "posts")
 
+    @override
+    def collect_file_metadata(self, post_metadata: PostMetadata, file_metadata: FileMetadata) -> None:
+        if (file_info := file_metadata.get("file")) is not None:
+            file_copy = copy.deepcopy(file_info)
+            mutate_remove_fields(file_copy, self.fields_to_remove())
+            post_metadata.setdefault("gallery_images", []).append(file_copy)
+
+    @override
+    def format_post_metadata(self, metadata: PostMetadata):
+        super().format_post_metadata(metadata)
         if (gallery_images := metadata.get("gallery_images")):
             for image in gallery_images:
                 mutate_remove_fields(image, self.fields_to_remove())
 
     @override
-    def format_file_metadata(self, metadata: dict[str, Any]):
-        match metadata.get("subcategory"):
-            case "post":
-                # Move image metadata to the top level and remove unneeded fields.
-                file: dict = metadata.get("file", {})
-                mutate_remove_fields(file, self.fields_to_remove())
-                for field in list(metadata.keys()):
-                    if not field.startswith("_") and field not in ("category", "subcategory", "filename", "extension"):
-                        del metadata[field]
-                metadata.update(file)
-            case _:
-                super().format_post_metadata(metadata)
-
-    @override
-    def post_metadata(self, metadata: dict[str, Any]) -> Iterable[TableRow]:
-        if metadata.get("subcategory") == "post":
-            yield TableRow((
-                "itaku.ee",
-                metadata["id"],
-                self.updated_date(metadata),
-            ))
-
-    @override
-    def file_metadata(self, metadata: dict[str, Any]) -> Iterable[TableRow]:
-        yield TableRow((
-            "itaku.ee/images",
-            metadata["id"],
-            self.updated_date(metadata),
-        ))
+    def assume_same_file(self, left: dict[str, Any], right: dict[str, Any], page_number: int) -> bool:
+        if self.source_name_for_metadata(left) == "itaku.ee/images":
+            return (
+                left.get("image") == right.get("image")
+                and left.get("video") == right.get("video")
+                and left.get("date_edited") == right.get("date_edited")
+            )
+        left_file = left.get("file")
+        right_images = right.get("gallery_images")
+        if left_file is None or not isinstance(right_images, list):
+            return False
+        index = page_number - 1
+        if index < 0 or index >= len(right_images):
+            return False
+        right_file = right_images[index]
+        return (
+            left_file.get("image") == right_file.get("image")
+            and left_file.get("date_edited") == right_file.get("date_edited")
+        )

@@ -54,7 +54,7 @@ class DownloadSkipped(SubCommand[GalleryDL]):
                         # Check if the file is already in the submissions table
                         if (submission_row := submissions_table.get_row(
                             filters=[
-                                TableFilter("source", source.source_name),
+                                TableFilter("source", source.source_name_for_metadata(metadata_json)),
                                 TableFilter("id", metadata_row.get("id")),
                                 TableFilter("metadata_file_key", metadata_file_key),
                                 TableFilter("page_number", i),

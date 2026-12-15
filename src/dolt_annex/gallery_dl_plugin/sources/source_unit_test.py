@@ -251,6 +251,7 @@ OFFLINE_METADATA_CASES: list[OfflineMetadataCase] = [
             "title": "Sample Post",
             "liked_by_you": False,
             "num_likes": 42,
+            "hotness_score": 11538.0,
             "too_mature": False,
             "blacklisted": {"is_blacklisted": False},
             "bookmarked_by_you": False,
@@ -261,8 +262,7 @@ OFFLINE_METADATA_CASES: list[OfflineMetadataCase] = [
             "reshared_by_you": False,
             "image_lg": "https://itaku.ee/lg.jpg",
             "num_too_mature_imgs": 0,
-            "folders": ["f1"],
-            "num_posts": 10,
+            "folders": [{"id": 1, "title": "Sketches", "num_posts": 10}],
             "gallery_images": [
                 {
                     "id": 111817,
@@ -277,6 +277,7 @@ OFFLINE_METADATA_CASES: list[OfflineMetadataCase] = [
             "category": "itaku",
             "id": 23762,
             "title": "Sample Post",
+            "folders": [{"id": 1, "title": "Sketches"}],
             "gallery_images": [
                 {
                     "id": 111817,
@@ -385,41 +386,68 @@ def test_assume_same_file_helpers():
     ) is False
 
 
-def test_ao3_and_itaku_updated_dates():
+def test_ao3_updated_dates():
     ao3 = AO3()
     assert ao3.updated_date({"date_completed": "2023", "date_updated": "2022", "date": "2021"}) == "2023"
     assert ao3.updated_date({"date_updated": "2022", "date": "2021"}) == "2022"
     assert ao3.updated_date({"date": "2021"}) == "2021"
     assert ao3.updated_date({}) == 0
 
-    itaku = Itaku()
-    assert itaku.updated_date({"date_edited": "2023", "date_added": "2022"}) == "2023"
-    assert itaku.updated_date({"date_added": "2022"}) == "2022"
 
-
-def test_itaku_format_file_metadata_for_post():
+def test_itaku_source_name_and_combined_post_metadata():
     source = Itaku()
-    metadata = FileMetadata({
-        "category": "itaku",
-        "subcategory": "post",
-        "_id": "23762",
-        "filename": "img",
-        "extension": "png",
-        "post_only_field": "drop_me",
-        "file": {
-            "id": 111817,
-            "title": "Nested Image",
-            "num_likes": 5,
-            "image_lg": "https://itaku.ee/lg.jpg",
-        },
-    })
-    source.format_file_metadata(metadata)
-    assert "post_only_field" not in metadata
-    assert "num_likes" not in metadata
-    assert "image_lg" not in metadata
-    assert metadata["id"] == 111817
-    assert metadata["title"] == "Nested Image"
-    assert metadata["filename"] == "img"
+
+    assert source.source_name_for_metadata({"subcategory": "post"}) == "itaku.ee/posts"
+    assert source.source_name_for_metadata({"subcategory": "posts"}) == "itaku.ee/posts"
+    assert source.source_name_for_metadata({"subcategory": "image"}) == "itaku.ee/images"
+    assert source.source_name_for_metadata({"subcategory": "gallery"}) == "itaku.ee/images"
+    # Fallback when reading already-serialized metadata without subcategory
+    assert source.source_name_for_metadata({"id": 111817, "image": "https://itaku.ee/img.png"}) == "itaku.ee/images"
+    assert source.source_name_for_metadata({"id": 23762, "num_images": 3, "content": "hi"}) == "itaku.ee/posts"
+
+    assert source.defer_post_metadata(PostMetadata({"subcategory": "post"})) is True
+    assert source.defer_post_metadata(PostMetadata({"subcategory": "posts"})) is True
+    assert source.defer_post_metadata(PostMetadata({"subcategory": "image"})) is False
+    assert source.defer_post_metadata(PostMetadata({"subcategory": "gallery"})) is False
+
+    post_meta = PostMetadata({"category": "itaku", "subcategory": "post", "id": 23762})
+    source.collect_file_metadata(
+        post_meta,
+        FileMetadata({
+            "file": {
+                "id": 111304,
+                "title": "Img 1",
+                "num_likes": 43,
+                "image_lg": "https://itaku.ee/lg.jpg",
+                "image": "https://itaku.ee/img1.png",
+                "date_edited": "2022-06-30",
+            }
+        }),
+    )
+    assert post_meta["gallery_images"] == [
+        {
+            "id": 111304,
+            "title": "Img 1",
+            "image": "https://itaku.ee/img1.png",
+            "date_edited": "2022-06-30",
+        }
+    ]
+
+    assert source.assume_same_file(
+        {"subcategory": "image", "image": "https://itaku.ee/a.png", "video": None, "date_edited": "2022"},
+        {"image": "https://itaku.ee/a.png", "video": None, "date_edited": "2022"},
+        1,
+    ) is True
+    assert source.assume_same_file(
+        {"subcategory": "post", "file": {"image": "https://itaku.ee/img1.png", "date_edited": "2022-06-30"}},
+        post_meta,
+        1,
+    ) is True
+    assert source.assume_same_file(
+        {"subcategory": "post", "file": {"image": "https://itaku.ee/img2.png", "date_edited": "2022-06-30"}},
+        post_meta,
+        1,
+    ) is False
 
 
 def test_format_json_diff_reports_clear_paths():

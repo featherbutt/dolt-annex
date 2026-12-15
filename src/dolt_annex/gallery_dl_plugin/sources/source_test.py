@@ -53,6 +53,7 @@ class GalleryDLTestContext:
     seen_posts: list[tuple[str, str]] = field(default_factory=list)
     hit_max_posts: bool = False
     error: Optional[Exception] = None
+    pending_post: Optional[tuple[GalleryDLSource, str, Any]] = None
 
 
 _gallery_dl_test_context = contextvars.ContextVar[GalleryDLTestContext]("gallery_dl_test_context")
@@ -94,6 +95,7 @@ class ImportTest:
     id: int
     rows: list[TableRow]
     metadata_snapshot: Optional[str] = None
+    expected_source: Optional[str] = None
 
 
 @dataclass
@@ -252,7 +254,36 @@ tests: dict[type[GalleryDLSource], SourceTests] = {
                 ],
             ),
         ],
-        untested_import_reason="Itaku uses per-file metadata which currently raises NotImplementedError in gallery_dl_import",
+        import_tests=[
+            ImportTest(
+                post_url=SourceUrl("image", "https://itaku.ee/images/111817"),
+                id=111817,
+                expected_source="itaku.ee/images",
+                rows=[TableRow(
+                    file_key=Sha256E(key=b"SHA256E-s389518--a49270c0268a9551023e6596e5d55573bb8b38b1a24da105951cfd8b23b99258.png"),
+                    part=1,
+                )],
+            ),
+            ImportTest(
+                post_url=SourceUrl("post", "https://itaku.ee/posts/23762"),
+                id=23762,
+                expected_source="itaku.ee/posts",
+                rows=[
+                    TableRow(
+                        file_key=Sha256E(key=b"SHA256E-s1128554--bdc4fcc7a8057e2f3825996b7a0231cd8734715db96d7f6f154160274841e91d.png"),
+                        part=1,
+                    ),
+                    TableRow(
+                        file_key=Sha256E(key=b"SHA256E-s1931458--6f88a27692ac734f3df3115bbac1238efac455ddcd6c72829a8ea025d5cd03d7.png"),
+                        part=2,
+                    ),
+                    TableRow(
+                        file_key=Sha256E(key=b"SHA256E-s832890--4109a92e8f8a15dceff2a8480373f199dffef38cd0b6729bbe0eade74e450a9e.png"),
+                        part=3,
+                    ),
+                ],
+            ),
+        ],
     ),
     AO3: SourceTests(
         metadata_tests=[
@@ -390,7 +421,8 @@ def format_file_key_diff(expected: FileKey, actual: FileKey) -> str:
 
 
 def snapshot_path_for(site: type[GalleryDLSource], test: ImportTest) -> pathlib.Path:
-    rel = test.metadata_snapshot or f"{site.source_name}/{test.id}.json"
+    source_dir = test.expected_source or site.source_name
+    rel = test.metadata_snapshot or f"{source_dir}/{test.id}.json"
     return TESTDATA_DIR / "metadata" / rel
 
 
@@ -614,8 +646,9 @@ async def test_source_database(
             f"Expected 1 metadata row, got {len(metadata_rows)}: {metadata_rows}"
         )
 
+        expected_source = import_test.expected_source or site.source_name
         metadata_row = metadata_rows[0]
-        assert metadata_row["source"] == site.source_name
+        assert metadata_row["source"] == expected_source
         assert metadata_row["id"] == import_test.id
         actual_metadata_key = FileKey.must_parse(metadata_row["file_key"])
         actual_metadata_bytes = await setup.local_repo.file_store.get_file_bytes(actual_metadata_key)
@@ -655,7 +688,7 @@ async def test_source_database(
                 )
                 diff = f"{diff}\n{text_diff}"
             pytest.fail(
-                f"Metadata snapshot mismatch for {site.source_name} post {import_test.id} ({import_test.post_url.url})\n"
+                f"Metadata snapshot mismatch for {expected_source} post {import_test.id} ({import_test.post_url.url})\n"
                 f"snapshot: {snapshot_path}\n"
                 f"expected key: {expected_metadata_key}\n"
                 f"actual key:   {actual_metadata_key}\n"
@@ -670,7 +703,7 @@ async def test_source_database(
             actual_row_metadata_key = FileKey.must_parse(actual_row["metadata_file_key"])
             actual_part: int = actual_row["part"]
 
-            assert actual_source == site.source_name
+            assert actual_source == expected_source
             assert actual_id == import_test.id
             assert actual_part == expected_row.part
             assert actual_row_metadata_key == expected_metadata_key, (
