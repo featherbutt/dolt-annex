@@ -89,7 +89,6 @@ async def ensure_dolt_login(dolt_binary_path: Path, https_connection: HTTPSConne
     )
     args = ["login"]
     if "dolthub" not in https_connection.hostname:
-        args.append("--insecure")
         args.extend(["--auth-endpoint", f"{https_connection.hostname}:{https_connection.port}"])
         args.extend(["--login-url", f"https://{https_connection.hostname}/settings/credentials"])
     if do_login:
