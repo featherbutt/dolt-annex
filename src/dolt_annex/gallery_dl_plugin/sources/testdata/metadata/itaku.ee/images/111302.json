@@ -1,0 +1,49 @@
+{
+    "already_pinned": null,
+    "animated": false,
+    "can_reshare": true,
+    "category": "itaku",
+    "content_warning": "",
+    "date": "2022-05-20 14:41:21",
+    "date_added": "2022-05-20T14:41:21.810000Z",
+    "date_edited": "2022-05-28T23:51:55.044458Z",
+    "description": "Original date May 11, 2022",
+    "id": 111302,
+    "image": "https://itaku.ee/api/media/gallery_imgs/220511_rdGpatf.png",
+    "image_xl": "https://itaku.ee/api/media/gallery_imgs/220511_rdGpatf/lg.jpg",
+    "maturity_rating": "SFW",
+    "obj_tags": 152724,
+    "owner": 16775,
+    "owner_avatar": "https://itaku.ee/api/media/profile_pics/av2022r_vKYVywc/md.jpg",
+    "owner_displayname": "Piku",
+    "owner_username": "piku",
+    "sections": [
+        "OCs/Unsorted OCs"
+    ],
+    "source_image_changed": false,
+    "storage": "default",
+    "tags": [
+        "maid",
+        "maid_outfit",
+        "original_character",
+        "broom",
+        "female",
+        "cleavage",
+        "closed_eyes"
+    ],
+    "tags_general": [
+        "maid",
+        "maid_outfit",
+        "broom",
+        "female",
+        "cleavage",
+        "closed_eyes"
+    ],
+    "tags_meta": [
+        "original_character"
+    ],
+    "title": "220511",
+    "uncompressed_filesize": "0.83",
+    "video": null,
+    "visibility": "PUBLIC"
+}

@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 import asyncio
+from collections.abc import Iterable
 import contextlib
 import sys
 from dataclasses import dataclass, field
@@ -57,6 +58,20 @@ class GalleryDLContext:
     semaphore: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(4))
     abort_flag: bool = False
     pending_post: Optional[PendingPost] = None
+    follow_up_urls: list[str] = field(default_factory=list)
+    seen_follow_up_urls: set[str] = field(default_factory=set)
+    downloaded_url_cache: dict[str, tuple[FileKey, list[FileStore.Id]]] = field(default_factory=dict)
+
+    def enqueue_follow_up_urls(self, urls: Iterable[str]) -> None:
+        for url in urls:
+            if url not in self.seen_follow_up_urls:
+                self.seen_follow_up_urls.add(url)
+                self.follow_up_urls.append(url)
+
+    def pop_follow_up_urls(self) -> list[str]:
+        urls = list(self.follow_up_urls)
+        self.follow_up_urls.clear()
+        return urls
 
     def create_future(self) -> asyncio.Future:
         """Create a Future bound to the gallery-dl event loop (thread-safe)."""

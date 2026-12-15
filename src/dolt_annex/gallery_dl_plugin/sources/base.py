@@ -88,6 +88,14 @@ class GalleryDLSource:
     def collect_file_metadata(self, post_metadata: PostMetadata, file_metadata: FileMetadata) -> None:
         """Combine per-file metadata into a deferred post metadata dict."""
 
+    def follow_up_urls(self, metadata: PostMetadata) -> Iterable[str]:
+        """Return additional canonical URLs to fetch after importing a post (e.g. standalone image pages)."""
+        return ()
+
+    def download_url_for_metadata(self, metadata: FileMetadata) -> Optional[str]:
+        """Return the media download URL for a file metadata dict, if known, for in-run download reuse."""
+        return None
+
     def format_file_metadata(self, metadata: FileMetadata):
         """Format the metadata in a source-specific way. Can be overridden by implementations."""
         mutate_remove_fields(metadata, self.fields_to_remove())

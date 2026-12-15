@@ -449,6 +449,23 @@ def test_itaku_source_name_and_combined_post_metadata():
         1,
     ) is False
 
+    assert list(source.follow_up_urls(post_meta)) == ["https://itaku.ee/images/111304"]
+    assert list(source.follow_up_urls(PostMetadata({"subcategory": "image", "id": 111817}))) == []
+
+    assert source.download_url_for_metadata(
+        FileMetadata({"subcategory": "post", "file": {"image": "https://itaku.ee/img1.png"}})
+    ) == "https://itaku.ee/img1.png"
+    assert source.download_url_for_metadata(
+        FileMetadata({"subcategory": "image", "image": "https://itaku.ee/img1.png", "video": None})
+    ) == "https://itaku.ee/img1.png"
+    assert source.download_url_for_metadata(
+        FileMetadata({
+            "subcategory": "image",
+            "image": "https://itaku.ee/thumb.png",
+            "video": {"video": "https://itaku.ee/clip.mp4"},
+        })
+    ) == "https://itaku.ee/clip.mp4"
+
 
 def test_format_json_diff_reports_clear_paths():
     expected = {

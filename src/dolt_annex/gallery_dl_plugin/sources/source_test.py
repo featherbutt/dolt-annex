@@ -96,6 +96,7 @@ class ImportTest:
     rows: list[TableRow]
     metadata_snapshot: Optional[str] = None
     expected_source: Optional[str] = None
+    follow_up_imports: list["ImportTest"] = field(default_factory=list)
 
 
 @dataclass
@@ -280,6 +281,35 @@ tests: dict[type[GalleryDLSource], SourceTests] = {
                     TableRow(
                         file_key=Sha256E(key=b"SHA256E-s832890--4109a92e8f8a15dceff2a8480373f199dffef38cd0b6729bbe0eade74e450a9e.png"),
                         part=3,
+                    ),
+                ],
+                follow_up_imports=[
+                    ImportTest(
+                        post_url=SourceUrl("image", "https://itaku.ee/images/111304"),
+                        id=111304,
+                        expected_source="itaku.ee/images",
+                        rows=[TableRow(
+                            file_key=Sha256E(key=b"SHA256E-s1128554--bdc4fcc7a8057e2f3825996b7a0231cd8734715db96d7f6f154160274841e91d.png"),
+                            part=1,
+                        )],
+                    ),
+                    ImportTest(
+                        post_url=SourceUrl("image", "https://itaku.ee/images/111303"),
+                        id=111303,
+                        expected_source="itaku.ee/images",
+                        rows=[TableRow(
+                            file_key=Sha256E(key=b"SHA256E-s1931458--6f88a27692ac734f3df3115bbac1238efac455ddcd6c72829a8ea025d5cd03d7.png"),
+                            part=1,
+                        )],
+                    ),
+                    ImportTest(
+                        post_url=SourceUrl("image", "https://itaku.ee/images/111302"),
+                        id=111302,
+                        expected_source="itaku.ee/images",
+                        rows=[TableRow(
+                            file_key=Sha256E(key=b"SHA256E-s832890--4109a92e8f8a15dceff2a8480373f199dffef38cd0b6729bbe0eade74e450a9e.png"),
+                            part=1,
+                        )],
                     ),
                 ],
             ),
@@ -620,6 +650,9 @@ async def test_source_database(
         captured_logs = stderr_buf.getvalue().strip()
         log_suffix = f"\ngallery-dl stderr:\n{captured_logs}" if captured_logs else ""
 
+        expected_imports = [import_test, *import_test.follow_up_imports]
+        expected_total_submission_rows = sum(len(imp.rows) for imp in expected_imports)
+
         assert output.exit_code == 0, (
             f"gallery-dl exited with status {output.exit_code} for {import_test.post_url.url}{log_suffix}"
         )
@@ -627,94 +660,108 @@ async def test_source_database(
             f"Expected to process {len(import_test.rows)} submission files for {import_test.post_url.url}, "
             f"but processed {output.submission_files_processed}{log_suffix}"
         )
-        assert output.post_metadata_files_processed == 1, (
-            f"Expected to process 1 post metadata file for {import_test.post_url.url}, "
+        assert output.post_metadata_files_processed == len(expected_imports), (
+            f"Expected to process {len(expected_imports)} post metadata file(s) for {import_test.post_url.url}, "
             f"but processed {output.post_metadata_files_processed}{log_suffix}"
         )
 
         await conn.flush()
-        submission_rows = sorted(
-            local_dataset.get_table("submissions").get_rows(),
-            key=lambda row: int(row["part"]),
-        )
+        submission_rows = list(local_dataset.get_table("submissions").get_rows())
         metadata_rows = list(local_dataset.get_table("metadata").get_rows())
 
-        assert len(submission_rows) == len(import_test.rows), (
-            f"Expected {len(import_test.rows)} submission rows, got {len(submission_rows)}: {submission_rows}"
+        assert len(submission_rows) == expected_total_submission_rows, (
+            f"Expected {expected_total_submission_rows} submission rows, got {len(submission_rows)}: {submission_rows}"
         )
-        assert len(metadata_rows) == 1, (
-            f"Expected 1 metadata row, got {len(metadata_rows)}: {metadata_rows}"
+        assert len(metadata_rows) == len(expected_imports), (
+            f"Expected {len(expected_imports)} metadata row(s), got {len(metadata_rows)}: {metadata_rows}"
         )
 
-        expected_source = import_test.expected_source or site.source_name
-        metadata_row = metadata_rows[0]
-        assert metadata_row["source"] == expected_source
-        assert metadata_row["id"] == import_test.id
-        actual_metadata_key = FileKey.must_parse(metadata_row["file_key"])
-        actual_metadata_bytes = await setup.local_repo.file_store.get_file_bytes(actual_metadata_key)
+        metadata_by_key = {(row["source"], row["id"]): row for row in metadata_rows}
+        submissions_by_key: dict[tuple[str, int], list[dict[str, Any]]] = {}
+        for row in submission_rows:
+            submissions_by_key.setdefault((row["source"], row["id"]), []).append(row)
 
-        snapshot_path = snapshot_path_for(site, import_test)
-        if update_snapshots:
-            snapshot_path.parent.mkdir(parents=True, exist_ok=True)
-            snapshot_path.write_bytes(actual_metadata_bytes)
-
-        if not snapshot_path.exists():
-            pytest.fail(
-                f"Missing metadata snapshot: {snapshot_path}\n"
-                f"Actual file key: {actual_metadata_key}\n"
-                "Run pytest with --update-snapshots to create it."
+        for expected_import in expected_imports:
+            expected_source = expected_import.expected_source or site.source_name
+            record_key = (expected_source, expected_import.id)
+            assert record_key in metadata_by_key, (
+                f"Expected metadata row for {record_key}, found {sorted(metadata_by_key.keys())}"
             )
+            metadata_row = metadata_by_key[record_key]
+            actual_metadata_key = FileKey.must_parse(metadata_row["file_key"])
+            actual_metadata_bytes = await setup.local_repo.file_store.get_file_bytes(actual_metadata_key)
 
-        expected_metadata_bytes = snapshot_path.read_bytes()
-        expected_metadata_key = Sha256E.from_bytes(expected_metadata_bytes, extension="json")
+            snapshot_path = snapshot_path_for(site, expected_import)
+            if update_snapshots:
+                snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+                snapshot_path.write_bytes(actual_metadata_bytes)
 
-        if actual_metadata_key != expected_metadata_key:
-            expected_json = json.loads(expected_metadata_bytes.decode("utf-8"))
-            actual_json = json.loads(actual_metadata_bytes.decode("utf-8"))
-            diff = format_json_diff(
-                expected_json,
-                actual_json,
-                expected_label=f"snapshot {snapshot_path.name}",
-                actual_label="live download",
-            )
-            if expected_json == actual_json:
-                text_diff = "".join(
-                    difflib.unified_diff(
-                        expected_metadata_bytes.decode("utf-8").splitlines(keepends=True),
-                        actual_metadata_bytes.decode("utf-8").splitlines(keepends=True),
-                        fromfile=str(snapshot_path),
-                        tofile="actual",
-                    )
-                )
-                diff = f"{diff}\n{text_diff}"
-            pytest.fail(
-                f"Metadata snapshot mismatch for {expected_source} post {import_test.id} ({import_test.post_url.url})\n"
-                f"snapshot: {snapshot_path}\n"
-                f"expected key: {expected_metadata_key}\n"
-                f"actual key:   {actual_metadata_key}\n"
-                f"{diff}\n"
-                "(If this upstream change is expected, re-run with --update-snapshots)"
-            )
-
-        for expected_row, actual_row in zip(import_test.rows, submission_rows):
-            actual_file_key = FileKey.must_parse(actual_row["submission_file_key"])
-            actual_source: str = actual_row["source"]
-            actual_id: int = actual_row["id"]
-            actual_row_metadata_key = FileKey.must_parse(actual_row["metadata_file_key"])
-            actual_part: int = actual_row["part"]
-
-            assert actual_source == expected_source
-            assert actual_id == import_test.id
-            assert actual_part == expected_row.part
-            assert actual_row_metadata_key == expected_metadata_key, (
-                f"Submission row part {actual_part} metadata_file_key {actual_row_metadata_key} "
-                f"does not match metadata table key {expected_metadata_key}"
-            )
-            if actual_file_key != expected_row.file_key:
+            if not snapshot_path.exists():
                 pytest.fail(
-                    f"Submission file key mismatch for {site.source_name} post {import_test.id} part {actual_part}:\n"
-                    f"{format_file_key_diff(expected_row.file_key, actual_file_key)}"
+                    f"Missing metadata snapshot: {snapshot_path}\n"
+                    f"Actual file key: {actual_metadata_key}\n"
+                    "Run pytest with --update-snapshots to create it."
                 )
+
+            expected_metadata_bytes = snapshot_path.read_bytes()
+            expected_metadata_key = Sha256E.from_bytes(expected_metadata_bytes, extension="json")
+
+            if actual_metadata_key != expected_metadata_key:
+                expected_json = json.loads(expected_metadata_bytes.decode("utf-8"))
+                actual_json = json.loads(actual_metadata_bytes.decode("utf-8"))
+                diff = format_json_diff(
+                    expected_json,
+                    actual_json,
+                    expected_label=f"snapshot {snapshot_path.name}",
+                    actual_label="live download",
+                )
+                if expected_json == actual_json:
+                    text_diff = "".join(
+                        difflib.unified_diff(
+                            expected_metadata_bytes.decode("utf-8").splitlines(keepends=True),
+                            actual_metadata_bytes.decode("utf-8").splitlines(keepends=True),
+                            fromfile=str(snapshot_path),
+                            tofile="actual",
+                        )
+                    )
+                    diff = f"{diff}\n{text_diff}"
+                pytest.fail(
+                    f"Metadata snapshot mismatch for {expected_source} post {expected_import.id} "
+                    f"({expected_import.post_url.url})\n"
+                    f"snapshot: {snapshot_path}\n"
+                    f"expected key: {expected_metadata_key}\n"
+                    f"actual key:   {actual_metadata_key}\n"
+                    f"{diff}\n"
+                    "(If this upstream change is expected, re-run with --update-snapshots)"
+                )
+
+            actual_sub_rows = sorted(
+                submissions_by_key.get(record_key, []),
+                key=lambda row: int(row["part"]),
+            )
+            assert len(actual_sub_rows) == len(expected_import.rows), (
+                f"Expected {len(expected_import.rows)} submission rows for {record_key}, "
+                f"got {len(actual_sub_rows)}: {actual_sub_rows}"
+            )
+            for expected_row, actual_row in zip(expected_import.rows, actual_sub_rows):
+                actual_file_key = FileKey.must_parse(actual_row["submission_file_key"])
+                actual_source: str = actual_row["source"]
+                actual_id: int = actual_row["id"]
+                actual_row_metadata_key = FileKey.must_parse(actual_row["metadata_file_key"])
+                actual_part: int = actual_row["part"]
+
+                assert actual_source == expected_source
+                assert actual_id == expected_import.id
+                assert actual_part == expected_row.part
+                assert actual_row_metadata_key == expected_metadata_key, (
+                    f"Submission row part {actual_part} metadata_file_key {actual_row_metadata_key} "
+                    f"does not match metadata table key {expected_metadata_key}"
+                )
+                if actual_file_key != expected_row.file_key:
+                    pytest.fail(
+                        f"Submission file key mismatch for {expected_source} post {expected_import.id} part {actual_part}:\n"
+                        f"{format_file_key_diff(expected_row.file_key, actual_file_key)}"
+                    )
 
 
 @pytest.mark.live
@@ -857,6 +904,8 @@ def test_all_configured_urls_match_gallery_dl_extractor():
             all_urls.extend(metadata_test.urls)
         for import_test in source_tests.import_tests:
             all_urls.append(import_test.post_url)
+            for follow_up in import_test.follow_up_imports:
+                all_urls.append(follow_up.post_url)
 
         for source_url in all_urls:
             extractor = gallery_dl.extractor.find(source_url.url)

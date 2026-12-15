@@ -2,8 +2,9 @@
 # -*- coding: utf-8 -*-
 
 import copy
+from typing import Optional
 import gallery_dl.extractor.itaku
-from typing_extensions import Any, override
+from typing_extensions import Any, Iterable, override
 
 from .base import FileMetadata, GalleryDLSource, PathSelector, PostMetadata, mutate_remove_fields
 
@@ -60,6 +61,25 @@ class Itaku(
             file_copy = copy.deepcopy(file_info)
             mutate_remove_fields(file_copy, self.fields_to_remove())
             post_metadata.setdefault("gallery_images", []).append(file_copy)
+
+    @override
+    def follow_up_urls(self, metadata: PostMetadata) -> Iterable[str]:
+        if self.source_name_for_metadata(metadata) != "itaku.ee/posts":
+            return
+        for image in metadata.get("gallery_images") or ():
+            if (image_id := image.get("id")) is not None:
+                yield f"https://itaku.ee/images/{image_id}"
+
+    @override
+    def download_url_for_metadata(self, metadata: FileMetadata) -> Optional[str]:
+        if self.source_name_for_metadata(metadata) == "itaku.ee/images":
+            if (video := metadata.get("video")) and isinstance(video, dict) and video.get("video"):
+                return video["video"]
+            return metadata.get("image")
+        file_info = metadata.get("file")
+        if isinstance(file_info, dict):
+            return file_info.get("image")
+        return None
 
     @override
     def format_post_metadata(self, metadata: PostMetadata):

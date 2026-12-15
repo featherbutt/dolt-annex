@@ -63,6 +63,7 @@ def gallery_dl_post(metadata: PostMetadata):
 
         context.run(insert_metadata(metadata, source, context.writer))
         context.post_metadata_files_processed += 1
+        context.enqueue_follow_up_urls(source.follow_up_urls(metadata))
     except DoltAnnexApplicationError as e:
         context.exception.set_exception(e)
         raise gallery_dl.exception.TerminateExtraction()
@@ -90,6 +91,8 @@ async def finalize_pending_post(pending: PendingPost):
 
     for sub in pending.submissions:
         file_key, filestore_ids = await sub.put_future
+        if sub.download_url:
+            context.downloaded_url_cache[sub.download_url] = (file_key, filestore_ids)
         row = TableRow({
             "source": pending.source_name,
             "id": pending.post_id,
@@ -98,6 +101,8 @@ async def finalize_pending_post(pending: PendingPost):
             "submission_file_key": file_key,
         })
         await context.writer.insert_for_filestores("submissions", row, filestore_ids)
+
+    context.enqueue_follow_up_urls(pending.source.follow_up_urls(pending.metadata))
 
 
 def serialize_metadata(metadata: Dict[str, Any], source: GalleryDLSource):
@@ -152,10 +157,13 @@ def gallery_dl_prepare(metadata: FileMetadata):
                 context.stdout.write("Skipped\n")
                 return
 
+            download_url = source.download_url_for_metadata(metadata)
             if (reused := context.run(_check_skip_deferred(source, source_name, metadata, page_number))) is not None:
                 put_future = context.create_future()
                 context.event_loop.call_soon_threadsafe(put_future.set_result, reused)
-                pending.submissions.append(PendingSubmission(part=page_number, put_future=put_future))
+                pending.submissions.append(
+                    PendingSubmission(part=page_number, put_future=put_future, download_url=download_url)
+                )
                 metadata["_skip"] = 1
                 context.stdout.write("Skipped\n")
                 return
@@ -166,7 +174,9 @@ def gallery_dl_prepare(metadata: FileMetadata):
                 pipe = Pipe(context.event_loop)
                 writer = SyncPipeWriter(pipe)
                 put_future = context.create_future()
-                pending.submissions.append(PendingSubmission(part=page_number, put_future=put_future))
+                pending.submissions.append(
+                    PendingSubmission(part=page_number, put_future=put_future, download_url=download_url)
+                )
 
                 async def _put():
                     try:
@@ -271,6 +281,22 @@ def check_skip(source: GalleryDLSource, metadata: FileMetadata) -> bool:
     if (row := writer.root_replica.get_table("submissions").get_row(filters=filters)):
         # We already have this file, skip it. (But add it to collections)
         context.run(writer.insert_into_collections("submissions", row))
+        return True
+
+    # If this exact media URL was already downloaded earlier in the same run (e.g. a post
+    # whose canonical image page is being fetched as a follow-up), reuse its FileKey.
+    if (download_url := source.download_url_for_metadata(metadata)) and (
+        cached := context.downloaded_url_cache.get(download_url)
+    ) is not None:
+        cached_file_key, cached_filestore_ids = cached
+        row = TableRow({
+            "source": source_name,
+            "id": metadata["_id"],
+            "metadata_file_key": metadata["_metadata_file_key"],
+            "part": page_number,
+            "submission_file_key": cached_file_key,
+        })
+        context.run(writer.insert_for_filestores("submissions", row, cached_filestore_ids))
         return True
 
     # Alternatively, if the source provides a hash in the metadata, we can check to see
