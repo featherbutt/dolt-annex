@@ -134,3 +134,22 @@ class HTTPSConnection(Connection):
             hostname=host,
             **args,
         )
+
+class HTTPConnection(Connection):
+    port: int = 80
+    path: str
+
+    @classmethod
+    def parse_url(
+        cls,
+        url: str,
+        url_scheme="http://",
+    ) -> Self:
+        host, args = cls._parse_url(
+            url=url,
+            url_scheme=url_scheme,
+        )
+        return cls(
+            hostname=host,
+            **args,
+        )

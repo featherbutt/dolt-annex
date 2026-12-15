@@ -9,7 +9,7 @@ from dolt_annex.util.prompts import Choice, choices, text, confirm, filepath # p
 
 from dolt_annex.data import data_dir
 from dolt_annex.config.base import DoltConfig
-from dolt_annex.config.connection import HTTPSConnection, MySQLConnection
+from dolt_annex.config.connection import Connection, HTTPConnection, HTTPSConnection, MySQLConnection
 from dolt_annex.interactive.ensure_dolt_binary import ensure_dolt_binary
 
 import logging
@@ -61,8 +61,15 @@ async def clone_existing_database() -> DoltConfig:
         if url.count("/") == 1 and not url.startswith("http"):
             url = f"https://www.dolthub.com/repositories/{url}"
         try:
-            https_connection = HTTPSConnection.parse_url(url)
-            break
+            https_connection: Connection
+            if url.startswith("https"):
+                https_connection = HTTPSConnection.parse_url(url)
+                break
+            if url.startswith("http"):
+                https_connection = HTTPConnection.parse_url(url)
+                break
+            print("Error: Unsupported URL format.")
+            continue
         except ValueError as e:
             print(f"Error: {e}")
 
@@ -82,15 +89,17 @@ async def clone_existing_database() -> DoltConfig:
         dolt_dir=dolt_dir,
     )
 
-async def ensure_dolt_login(dolt_binary_path: Path, https_connection: HTTPSConnection):
+async def ensure_dolt_login(dolt_binary_path: Path, connection: Connection):
     do_login = await confirm(
-        message=f"Do you want to log in to {https_connection.hostname}? This will be necessary to push database updates.",
+        message=f"Do you want to log in to {connection.hostname}? This will be necessary to push database updates.",
         default=True
     )
     args = ["login"]
-    if "dolthub" not in https_connection.hostname:
-        args.extend(["--auth-endpoint", f"{https_connection.hostname}:{https_connection.port}"])
-        args.extend(["--login-url", f"https://{https_connection.hostname}/settings/credentials"])
+    if "dolthub" not in connection.hostname:
+        if isinstance(connection, HTTPConnection):
+            args.extend(["--insecure"])
+        args.extend(["--auth-endpoint", f"{connection.hostname}:{connection.port}"])
+        args.extend(["--login-url", f"https://{connection.hostname}/settings/credentials"])
     if do_login:
         local[dolt_binary_path.as_posix()][args] & FG
 
