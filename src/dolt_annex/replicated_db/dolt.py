@@ -318,11 +318,12 @@ class TableReplica(interface.TableReplica):
         with self.dolt.maybe_create_branch(branch, self.branch_start_point):
             # Execute the remove statement first in case we're replacing a row with the same primary key: insert should win.
             # But don't commit the transaction until both have executed, otherwise we could lose data if the insert doesn't finish.
-            if removed_rows:
-                self.dolt.execute(self.remove_sql(removed_rows), removed_rows, commit=False)
-            if added_rows:
-                self.dolt.executemany(self.insert_sql(), added_rows, commit=False)
-            self.dolt.commit_transaction()
+            if removed_rows or added_rows:
+                with self.dolt.transaction() as tx:
+                    if removed_rows:
+                        tx.execute(self.remove_sql(removed_rows), removed_rows)
+                    if added_rows:
+                        tx.executemany(self.insert_sql(), added_rows)
 
         for hook in self.flush_hooks:
             await hook()

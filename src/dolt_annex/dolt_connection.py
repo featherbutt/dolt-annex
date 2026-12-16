@@ -4,12 +4,13 @@
 """Functionality for interacting with the Dolt server."""
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 import logging
 import os
 from pathlib import Path
 import threading
 import time
-from typing import List
+from typing import List, Optional
 
 from typing_extensions import Any, Dict, Tuple
 
@@ -20,81 +21,115 @@ from dolt_annex.config.base import DoltConfig
 
 logger = logging.getLogger(__name__)
 
-class ThreadLocalMySqlConnection(threading.local):
-    """
-    A thread-local wrapper around a MySQL connection.
 
-    When accessed for the first time in a new thread, it will create a new connection using the provided configuration.
-    
-    This allows us to have multiple connections to the Dolt SQL server in different threads.
-    """
-
+@dataclass
+class PooledConnection:
+    """A pooled MySQL connection along with its currently checked-out Dolt branch."""
     connection: pymysql.connections.Connection
+    branch: str
 
-    def __init__(self, db_config: Dict[str, Any]):
-        super().__init__()
-        self.connection = pymysql.connect(**db_config)
 
-    @property
-    def cursor(self):
-        return self.connection.cursor
-    
-    @property
-    def close(self):
-        return self.connection.close
-    
-    @property
-    def commit(self):
-        return self.connection.commit
+class ConnectionPool:
+    """
+    A thread-safe pool of MySQL connections to a Dolt SQL server.
 
-class DoltSqlServer:
-    """A connection to a Dolt SQL server."""
-    dolt_config: DoltConfig
+    Connections can be checked out and reused across threads while tracking each
+    connection's active Dolt branch so `DOLT_CHECKOUT` is only executed when needed.
+    """
+
     db_config: Dict[str, Any]
-    connection: ThreadLocalMySqlConnection
-    active_branch: str
-    db_name: str
-    dolt_server_process: Any
-    _initial_branch: str
-    _connection_pool: List[Tuple[pymysql.connections.Connection, str]]
-    _connection_pool_lock: threading.Lock
+    initial_branch: str
+    _pool: List[PooledConnection]
+    _lock: threading.Lock
     _closed: bool
 
-    def __init__(self, dolt_config: DoltConfig, dolt_db_name: str, db_config: Dict[str, Any]):
-        self.dolt_config = dolt_config
+    def __init__(self, db_config: Dict[str, Any]):
         self.db_config = db_config
-        self.db_name = dolt_db_name
-
-        if dolt_config.spawn_dolt_server:
-            self.dolt_server_process, self.connection = self.spawn_dolt_server(dolt_config.dolt_dir)
-        else:
-            self.dolt_server_process = None
-            self.connection = ThreadLocalMySqlConnection(db_config)
-
-        cursor = self.connection.cursor()
-
-        cursor.execute("SELECT ACTIVE_BRANCH()")
-        res = cursor.fetchone()
-        assert res is not None
-        self.active_branch = res[0]
-        self._initial_branch = self.active_branch
-        self._connection_pool = []
-        self._connection_pool_lock = threading.Lock()
+        self._pool = []
+        self._lock = threading.Lock()
         self._closed = False
 
-    def __enter__(self):
-        return self
+        connection = pymysql.connect(**db_config)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT ACTIVE_BRANCH()")
+                res = cursor.fetchone()
+                assert res is not None
+                self.initial_branch = res[0]
+            connection.commit()
+        except Exception:
+            self._safe_close(connection)
+            raise
 
-    def __exit__(self, exc_type, exc_value, traceback):
-        with self._connection_pool_lock:
+        self._pool.append(PooledConnection(connection=connection, branch=self.initial_branch))
+
+    def acquire(self, branch: Optional[str] = None) -> PooledConnection:
+        """Check out a connection from the pool, switching it to `branch` if requested."""
+        pooled: Optional[PooledConnection] = None
+
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("ConnectionPool is closed")
+            if branch is not None:
+                for i in range(len(self._pool) - 1, -1, -1):
+                    candidate = self._pool[i]
+                    if candidate.branch == branch:
+                        self._pool.pop(i)
+                        if candidate.connection.open:
+                            pooled = candidate
+                            break
+            while pooled is None and self._pool:
+                candidate = self._pool.pop()
+                if candidate.connection.open:
+                    pooled = candidate
+
+        if pooled is None:
+            pooled = PooledConnection(
+                connection=pymysql.connect(**self.db_config),
+                branch=self.initial_branch,
+            )
+
+        if branch is not None and pooled.branch != branch:
+            try:
+                with pooled.connection.cursor() as cursor:
+                    cursor.execute("call DOLT_CHECKOUT(%s, '--')", (branch,))
+                    cursor.fetchall()
+                pooled.connection.commit()
+                pooled.branch = branch
+            except Exception:
+                self._safe_close(pooled.connection)
+                raise
+
+        return pooled
+
+    def release(self, pooled: PooledConnection, *, reusable: bool = True) -> None:
+        """Return a connection to the pool, or close it if unusable or the pool is closed."""
+        if reusable and pooled.connection.open:
+            with self._lock:
+                if not self._closed:
+                    self._pool.append(pooled)
+                    return
+        self._safe_close(pooled.connection)
+
+    @contextmanager
+    def checkout(self, branch: Optional[str] = None):
+        """Context manager that checks out a connection on `branch` and returns it on exit."""
+        pooled = self.acquire(branch)
+        reusable = False
+        try:
+            yield pooled.connection
+            reusable = True
+        finally:
+            self.release(pooled, reusable=reusable)
+
+    def close(self) -> None:
+        """Mark the pool closed and close all idle connections."""
+        with self._lock:
             self._closed = True
-            pooled_connections = self._connection_pool[:]
-            self._connection_pool.clear()
-        for conn, _ in pooled_connections:
-            self._safe_close(conn)
-        self.connection.close()
-        if self.dolt_server_process:
-            self.dolt_server_process.terminate()
+            pooled_connections = self._pool[:]
+            self._pool.clear()
+        for pooled in pooled_connections:
+            self._safe_close(pooled.connection)
 
     @staticmethod
     def _safe_close(connection: pymysql.connections.Connection) -> None:
@@ -104,7 +139,56 @@ class DoltSqlServer:
             except Exception:
                 pass
 
-    def spawn_dolt_server(self, dolt_dir: Path) -> Tuple[Any, ThreadLocalMySqlConnection]:
+
+class DoltTransaction:
+    """A handle for executing multiple statements within a single SQL transaction on one connection."""
+
+    def __init__(self, connection: pymysql.connections.Connection):
+        self._connection = connection
+
+    def execute(self, sql: str, values = None) -> None:
+        with self._connection.cursor() as cursor:
+            cursor.execute(sql, values)
+            cursor.fetchall()
+
+    def executemany(self, sql: str, values: List[List[Any]]) -> None:
+        if not values:
+            return
+        with self._connection.cursor() as cursor:
+            cursor.executemany(sql, values)
+
+
+class DoltSqlServer:
+    """A connection to a Dolt SQL server."""
+    dolt_config: DoltConfig
+    db_config: Dict[str, Any]
+    pool: ConnectionPool
+    active_branch: str
+    db_name: str
+    dolt_server_process: Any
+
+    def __init__(self, dolt_config: DoltConfig, dolt_db_name: str, db_config: Dict[str, Any]):
+        self.dolt_config = dolt_config
+        self.db_config = db_config
+        self.db_name = dolt_db_name
+
+        if dolt_config.spawn_dolt_server:
+            self.dolt_server_process, self.pool = self.spawn_dolt_server(dolt_config.dolt_dir)
+        else:
+            self.dolt_server_process = None
+            self.pool = ConnectionPool(db_config)
+
+        self.active_branch = self.pool.initial_branch
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.pool.close()
+        if self.dolt_server_process:
+            self.dolt_server_process.terminate()
+
+    def spawn_dolt_server(self, dolt_dir: Path) -> Tuple[Any, ConnectionPool]:
         if self.dolt_config.dolt_binary:
             if not self.dolt_config.dolt_binary.exists():
                 logger.error("Dolt binary not found at specified path: %s", str(self.dolt_config.dolt_binary))
@@ -132,7 +216,7 @@ class DoltSqlServer:
         delay = 0.01
         while True:
             try:
-                return dolt_server_process, ThreadLocalMySqlConnection(self.db_config)
+                return dolt_server_process, ConnectionPool(self.db_config)
             except Exception as e:
                 logger.debug("Waiting for SQL server: %s", str(e))
                 time.sleep(delay)
@@ -140,72 +224,60 @@ class DoltSqlServer:
 
     @contextmanager
     def new_connection(self):
-        """Get a new connection to the Dolt SQL server. This is useful for running concurrent operations on the same server."""
-        connection = pymysql.connect(**self.db_config)
-        try:
+        """Get a pooled connection to the Dolt SQL server on the active branch."""
+        with self.pool.checkout(self.active_branch) as connection:
             yield connection
-        finally:
-            connection.close()
+
+    @contextmanager
+    def transaction(self, branch: Optional[str] = None):
+        """Execute multiple statements within a single SQL transaction on one connection."""
+        target_branch = branch if branch is not None else self.active_branch
+        with self.pool.checkout(target_branch) as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("START TRANSACTION;")
+            try:
+                yield DoltTransaction(conn)
+                with conn.cursor() as cursor:
+                    cursor.execute("COMMIT;")
+                conn.commit()
+            except Exception:
+                try:
+                    with conn.cursor() as cursor:
+                        cursor.execute("ROLLBACK;")
+                    conn.rollback()
+                except Exception:
+                    pass
+                raise
 
     def executemany(self, sql: str, values: List[List[Any]], commit = True):
         if not values:
             return
-        cursor = self.connection.cursor()
-        cursor.executemany(sql, values)
-
-        if commit:
-            cursor.execute("COMMIT;")
-            self.connection.commit()
+        with self.pool.checkout(self.active_branch) as conn:
+            with conn.cursor() as cursor:
+                cursor.executemany(sql, values)
+                if commit:
+                    cursor.execute("COMMIT;")
+                    conn.commit()
     
     def execute(self, sql: str, values = None, commit = True):
-        cursor = self.connection.cursor()
-        cursor.execute(sql, values)
-        cursor.fetchall()
-
-        if commit:
-            cursor.execute("COMMIT;")
-            self.connection.commit()
-    
-    def _checkout_query_connection(self) -> Tuple[pymysql.connections.Connection, str]:
-        target_branch = self.active_branch
-        connection: pymysql.connections.Connection | None = None
-        conn_branch = self._initial_branch
-
-        with self._connection_pool_lock:
-            while self._connection_pool:
-                candidate, candidate_branch = self._connection_pool.pop()
-                if candidate.open:
-                    connection = candidate
-                    conn_branch = candidate_branch
-                    break
-
-        if connection is None:
-            connection = pymysql.connect(**self.db_config)
-            conn_branch = self._initial_branch
-
-        if conn_branch != target_branch:
-            try:
-                with connection.cursor() as cursor:
-                    cursor.execute("call DOLT_CHECKOUT(%s, '--')", (target_branch,))
-                    cursor.fetchall()
-                connection.commit()
-                conn_branch = target_branch
-            except Exception:
-                self._safe_close(connection)
-                raise
-
-        return connection, conn_branch
+        with self.pool.checkout(self.active_branch) as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(sql, values)
+                cursor.fetchall()
+                if commit:
+                    cursor.execute("COMMIT;")
+                    conn.commit()
 
     def query(self, sql: str, values = ()):
         """
         Stream rows for a SQL query using an unbuffered cursor on a dedicated pooled connection.
 
-        Using a separate connection from `self.connection` allows callers to execute nested
+        Checking out a separate connection per active query allows callers to execute nested
         queries or interleaved writes/flushes while iterating without truncating an active
         unbuffered result set.
         """
-        connection, conn_branch = self._checkout_query_connection()
-        cursor = connection.cursor(pymysql.cursors.SSCursor)
+        pooled = self.pool.acquire(self.active_branch)
+        cursor = pooled.connection.cursor(pymysql.cursors.SSCursor)
         batch_size = 1000
         drained = False
         try:
@@ -218,26 +290,15 @@ class DoltSqlServer:
                     break
                 yield from res
         finally:
-            if drained and not self._closed:
+            reusable = False
+            if drained:
                 try:
                     cursor.close()
-                    connection.commit()
-                    returned = False
-                    with self._connection_pool_lock:
-                        if not self._closed:
-                            self._connection_pool.append((connection, conn_branch))
-                            returned = True
-                    if not returned:
-                        self._safe_close(connection)
+                    pooled.connection.commit()
+                    reusable = True
                 except Exception:
-                    self._safe_close(connection)
-            else:
-                self._safe_close(connection)
-
-    def commit_transaction(self):
-        cursor = self.connection.cursor()
-        cursor.execute("COMMIT;")
-        self.connection.commit()
+                    reusable = False
+            self.pool.release(pooled, reusable=reusable)
 
     def commit(self, branch: str, amend: bool = False):
         with self.set_branch(branch):
@@ -265,12 +326,14 @@ class DoltSqlServer:
         except pymysql.err.OperationalError as e:
             raise DoltException(f"Failed to find start point {start_point}") from e
 
-        try:
-            cursor = self.connection.cursor()
-            cursor.execute("call DOLT_BRANCH(%s, %s);", (branch, start_point))
-        except pymysql.err.OperationalError as e:
-            if "already exists" not in str(e):
-                raise DoltException(f"Failed to create branch {branch} from {start_point}: {e}") from e
+        with self.pool.checkout(self.active_branch) as conn:
+            with conn.cursor() as cursor:
+                try:
+                    cursor.execute("call DOLT_BRANCH(%s, %s);", (branch, start_point))
+                    cursor.fetchall()
+                except pymysql.err.OperationalError as e:
+                    if "already exists" not in str(e):
+                        raise DoltException(f"Failed to create branch {branch} from {start_point}: {e}") from e
         return DoltBranch(self, branch)
         
     def set_branch(self, branch: str):
@@ -289,22 +352,23 @@ class DoltSqlServer:
         """
         with self.maybe_create_branch(branch, start_point):
             self.commit(branch)
-            cursor = self.connection.cursor()
-            try:
-                cursor.execute("call DOLT_PULL(%s, %s)", (remote_name, branch))
-            except pymysql.err.OperationalError as e:
-                if "not found" in str(e):
-                    return
-                raise DoltException(f"Failed to pull {branch} from {remote_name}: {e}") from e
-            res = cursor.fetchone()
-            if res is not None and self._conflict_count(res) > 0:
-                # Dolt normally rolls conflicting pulls back itself.
-                # But in the event allow_conflicts is set, abort the merge to clean up.
-                try:
-                    cursor.execute("call DOLT_MERGE('--abort');")
-                except pymysql.err.OperationalError:
-                    pass
-                raise DoltException(f"Failed to pull {branch} from {remote_name}: unresolvable conflicts detected")
+            with self.pool.checkout(self.active_branch) as conn:
+                with conn.cursor() as cursor:
+                    try:
+                        cursor.execute("call DOLT_PULL(%s, %s)", (remote_name, branch))
+                    except pymysql.err.OperationalError as e:
+                        if "not found" in str(e):
+                            return
+                        raise DoltException(f"Failed to pull {branch} from {remote_name}: {e}") from e
+                    res = cursor.fetchone()
+                    if res is not None and self._conflict_count(res) > 0:
+                        # Dolt normally rolls conflicting pulls back itself.
+                        # But in the event allow_conflicts is set, abort the merge to clean up.
+                        try:
+                            cursor.execute("call DOLT_MERGE('--abort');")
+                        except pymysql.err.OperationalError:
+                            pass
+                        raise DoltException(f"Failed to pull {branch} from {remote_name}: unresolvable conflicts detected")
 
     def push_branch(self, branch: str, remote_name: str, start_point: str):
         """
@@ -318,7 +382,7 @@ class DoltSqlServer:
             try:
                 self._try_push(branch, remote_name)
                 return
-            except pymysql.err.OperationalError as e:
+            except pymysql.err.OperationalError:
                 pass
 
             # In the event of a conflict, attempt merging first.
@@ -331,12 +395,13 @@ class DoltSqlServer:
 
     def _try_push(self, branch: str, remote_name: str) -> bool:
         """Attempt to push the branch once. Returns False if the remote rejected the push."""
-        cursor = self.connection.cursor()
-        cursor.execute("call DOLT_PUSH(%s, %s)", (remote_name, branch))
-        res = cursor.fetchone()
-        assert res is not None
-        status = res[0]
-        return status == 0
+        with self.pool.checkout(self.active_branch) as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("call DOLT_PUSH(%s, %s)", (remote_name, branch))
+                res = cursor.fetchone()
+                assert res is not None
+                status = res[0]
+                return status == 0
 
     @staticmethod
     def _conflict_count(result_row) -> int:
@@ -347,27 +412,29 @@ class DoltSqlServer:
         return 0
 
     def get_revision(self, ref: str):
-        cursor = self.connection.cursor()
-        cursor.execute("SELECT DOLT_HASHOF(%s);", (ref,))
-        res = cursor.fetchone()
-        assert res is not None
-        return res[0]
+        with self.pool.checkout(self.active_branch) as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("SELECT DOLT_HASHOF(%s);", (ref,))
+                res = cursor.fetchone()
+                assert res is not None
+                return res[0]
 
     def merge(self, branch: str):
         """Merge the given branch into the current branch."""
         self.commit(branch, amend=False)
-        cursor = self.connection.cursor()
-        try:
-            cursor.execute("call DOLT_MERGE(%s);", (branch,))
-        except pymysql.err.OperationalError as e:
-            if "nothing to merge" not in str(e):
-                raise DoltException(f"Failed to merge {branch} into {self.active_branch}") from e
-        res = cursor.fetchone()
-        assert res is not None
-        _, _, conflicts, _ = res
-        if conflicts > 0:
-            cursor.execute("call DOLT_MERGE('--abort');")
-            raise DoltException(f"Failed to merge {branch} into {self.active_branch}: unresolvable conflicts detected")
+        with self.pool.checkout(self.active_branch) as conn:
+            with conn.cursor() as cursor:
+                try:
+                    cursor.execute("call DOLT_MERGE(%s);", (branch,))
+                except pymysql.err.OperationalError as e:
+                    if "nothing to merge" not in str(e):
+                        raise DoltException(f"Failed to merge {branch} into {self.active_branch}") from e
+                res = cursor.fetchone()
+                assert res is not None
+                _, _, conflicts, _ = res
+                if conflicts > 0:
+                    cursor.execute("call DOLT_MERGE('--abort');")
+                    raise DoltException(f"Failed to merge {branch} into {self.active_branch}: unresolvable conflicts detected")
         
 class DoltException(Exception):
     """Exception raised for errors when executing Dolt commands."""
@@ -387,12 +454,11 @@ class DoltBranch:
         self.previous_branches = []
 
     def __enter__(self):
+        with self.dolt.pool.checkout(self.branch):
+            pass
         self.previous_branches.append(self.dolt.active_branch)
-        self.dolt.execute("call DOLT_CHECKOUT(%s, '--')", self.branch)
         self.dolt.active_branch = self.branch
         return self.dolt.set_branch(self.branch)
 
     def __exit__(self, exc_type, exc_value, traceback):
-        active_branch = self.previous_branches.pop()
-        self.dolt.execute("call DOLT_CHECKOUT(%s, '--')", active_branch)
-        self.dolt.active_branch = active_branch
+        self.dolt.active_branch = self.previous_branches.pop()
