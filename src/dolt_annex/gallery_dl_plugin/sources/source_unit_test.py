@@ -5,8 +5,9 @@
 Offline unit tests for GalleryDLSource metadata normalization, key extraction,
 deduplication helpers, and source_test diagnostic diffing.
 
-These run deterministically without network access or site credentials, ensuring
-that auth-gated and Cloudflare-blocked sources are still tested on every commit.
+These tests protect against changes introduced by gallery-dl updates and modifications
+to our parsing code, but do not protect against changes to the external sources themselves.
+The online tests in source_test.py cover the actual external sources.
 """
 
 import copy
