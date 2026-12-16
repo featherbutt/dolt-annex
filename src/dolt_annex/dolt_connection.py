@@ -55,6 +55,10 @@ class DoltSqlServer:
     active_branch: str
     db_name: str
     dolt_server_process: Any
+    _initial_branch: str
+    _connection_pool: List[Tuple[pymysql.connections.Connection, str]]
+    _connection_pool_lock: threading.Lock
+    _closed: bool
 
     def __init__(self, dolt_config: DoltConfig, dolt_db_name: str, db_config: Dict[str, Any]):
         self.dolt_config = dolt_config
@@ -73,14 +77,32 @@ class DoltSqlServer:
         res = cursor.fetchone()
         assert res is not None
         self.active_branch = res[0]
+        self._initial_branch = self.active_branch
+        self._connection_pool = []
+        self._connection_pool_lock = threading.Lock()
+        self._closed = False
 
     def __enter__(self):
         return self
 
     def __exit__(self, exc_type, exc_value, traceback):
+        with self._connection_pool_lock:
+            self._closed = True
+            pooled_connections = self._connection_pool[:]
+            self._connection_pool.clear()
+        for conn, _ in pooled_connections:
+            self._safe_close(conn)
         self.connection.close()
         if self.dolt_server_process:
             self.dolt_server_process.terminate()
+
+    @staticmethod
+    def _safe_close(connection: pymysql.connections.Connection) -> None:
+        if connection.open:
+            try:
+                connection.close()
+            except Exception:
+                pass
 
     def spawn_dolt_server(self, dolt_dir: Path) -> Tuple[Any, ThreadLocalMySqlConnection]:
         if self.dolt_config.dolt_binary:
@@ -144,13 +166,73 @@ class DoltSqlServer:
             cursor.execute("COMMIT;")
             self.connection.commit()
     
+    def _checkout_query_connection(self) -> Tuple[pymysql.connections.Connection, str]:
+        target_branch = self.active_branch
+        connection: pymysql.connections.Connection | None = None
+        conn_branch = self._initial_branch
+
+        with self._connection_pool_lock:
+            while self._connection_pool:
+                candidate, candidate_branch = self._connection_pool.pop()
+                if candidate.open:
+                    connection = candidate
+                    conn_branch = candidate_branch
+                    break
+
+        if connection is None:
+            connection = pymysql.connect(**self.db_config)
+            conn_branch = self._initial_branch
+
+        if conn_branch != target_branch:
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("call DOLT_CHECKOUT(%s, '--')", (target_branch,))
+                    cursor.fetchall()
+                connection.commit()
+                conn_branch = target_branch
+            except Exception:
+                self._safe_close(connection)
+                raise
+
+        return connection, conn_branch
+
     def query(self, sql: str, values = ()):
-        with self.connection.cursor(pymysql.cursors.SSCursor) as cursor:
+        """
+        Stream rows for a SQL query using an unbuffered cursor on a dedicated pooled connection.
+
+        Using a separate connection from `self.connection` allows callers to execute nested
+        queries or interleaved writes/flushes while iterating without truncating an active
+        unbuffered result set.
+        """
+        connection, conn_branch = self._checkout_query_connection()
+        cursor = connection.cursor(pymysql.cursors.SSCursor)
+        batch_size = 1000
+        drained = False
+        try:
             cursor.execute(sql, values)
-            while (res := cursor.fetchmany()):
+            while True:
+                res = cursor.fetchmany(batch_size)
+                if len(res) < batch_size:
+                    drained = True
+                if not res:
+                    break
                 yield from res
-            cursor.execute("COMMIT;")
-            self.connection.commit()
+        finally:
+            if drained and not self._closed:
+                try:
+                    cursor.close()
+                    connection.commit()
+                    returned = False
+                    with self._connection_pool_lock:
+                        if not self._closed:
+                            self._connection_pool.append((connection, conn_branch))
+                            returned = True
+                    if not returned:
+                        self._safe_close(connection)
+                except Exception:
+                    self._safe_close(connection)
+            else:
+                self._safe_close(connection)
 
     def commit_transaction(self):
         cursor = self.connection.cursor()

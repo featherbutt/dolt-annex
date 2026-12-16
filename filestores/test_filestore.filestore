@@ -1,0 +1,5 @@
+{
+    "name": "test_filestore",
+    "root": "/tmp/test_repo",
+    "type": "annexfs.AnnexFSModel"
+}
