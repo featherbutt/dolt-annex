@@ -65,16 +65,24 @@ class ReplicaWriter:
         table_row: TableRow,
         data_source: KeyedFileStream,
     ) -> FileKey:
+        file_key, filestore_ids = await self.filestore.put_file(data_source)
+        table_row[self.schema(table_name).file_column] = file_key
+        await self.insert_for_filestores(table_name, table_row, filestore_ids)
+        return file_key
+
+    async def insert_for_filestores(
+        self,
+        table_name: str,
+        table_row: TableRow,
+        filestore_ids: List[FileStore.Id],
+    ) -> None:
         async with self.dataset.with_table(table_name) as table:
-            file_key, filestore_ids = await self.filestore.put_file(data_source)
-            table_row[table.schema.file_column] = file_key
             for filestore_id in filestore_ids:
                 async with table.with_repo(filestore_id) as table_replica:
                     await table_replica.insert(table_row)
             for collection in self.collections:
                 async with table.with_repo(collection.uuid) as table_replica:
                     await table_replica.insert(table_row)
-            return file_key
 
     async def insert(self, table_name: str, row: TableRow):
         await self.root_replica.get_table(table_name).insert(row)

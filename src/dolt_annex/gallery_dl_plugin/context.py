@@ -2,15 +2,36 @@
 # -*- coding: utf-8 -*-
 
 import asyncio
+from collections.abc import Iterable
 import contextlib
 import sys
-from dataclasses import dataclass
-from typing import TextIO
+from dataclasses import dataclass, field
+from typing import Optional, TextIO
 
 from dolt_annex.config.gallerydl_config import GalleryDLConfig
 from dolt_annex.datatypes.repo import Repo
+from dolt_annex.file_keys.base import FileKey
+from dolt_annex.filestore.base import FileStore
+from dolt_annex.gallery_dl_plugin.sources.base import GalleryDLSource, PostMetadata
 from dolt_annex.replicated_db.interface import DatasetReplica, ReplicatedDataset
 from dolt_annex.writer import CollectionTables, ReplicaWriter
+
+
+@dataclass
+class PendingSubmission:
+    part: int
+    put_future: asyncio.Future[tuple[FileKey, list[FileStore.Id]]]
+    download_url: Optional[str] = None
+
+
+@dataclass
+class PendingPost:
+    source: GalleryDLSource
+    source_name: str
+    post_id: str
+    metadata: PostMetadata
+    submissions: list[PendingSubmission] = field(default_factory=list)
+
 
 @dataclass
 class GalleryDLContext:
@@ -34,8 +55,29 @@ class GalleryDLContext:
     # We expect that files will be read by the dolt-annex thread faster than they are written
     # by the gallery-dl thread, but we use a semaphore as a precaution to limit the number of
     # in-flight files.
-    semaphore: asyncio.Semaphore = asyncio.Semaphore(4)
+    semaphore: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(4))
     abort_flag: bool = False
+    pending_post: Optional[PendingPost] = None
+    follow_up_urls: list[str] = field(default_factory=list)
+    seen_follow_up_urls: set[str] = field(default_factory=set)
+    downloaded_url_cache: dict[str, tuple[FileKey, list[FileStore.Id]]] = field(default_factory=dict)
+
+    def enqueue_follow_up_urls(self, urls: Iterable[str]) -> None:
+        for url in urls:
+            if url not in self.seen_follow_up_urls:
+                self.seen_follow_up_urls.add(url)
+                self.follow_up_urls.append(url)
+
+    def pop_follow_up_urls(self) -> list[str]:
+        urls = list(self.follow_up_urls)
+        self.follow_up_urls.clear()
+        return urls
+
+    def create_future(self) -> asyncio.Future:
+        """Create a Future bound to the gallery-dl event loop (thread-safe)."""
+        async def _make():
+            return self.event_loop.create_future()
+        return self.run(_make())
 
     def run(self, coro):
         """Run a coroutine in the gallery-dl event loop."""

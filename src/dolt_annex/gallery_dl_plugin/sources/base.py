@@ -7,7 +7,6 @@ from typing_extensions import Any, Iterable
 
 import gallery_dl.extractor.common
 
-from dolt_annex.datatypes.common import TableRow
 from dolt_annex.file_keys.base import FileKey, FileKeyPrefix
 
 type SequencePathSelector = 'tuple[str | UnionPathSelector, ...]'
@@ -75,6 +74,28 @@ class GalleryDLSource:
         - Only change when the submission itself changes (excluding things like view counts)
         """
 
+    def source_name_for_metadata(self, metadata: dict[str, Any]) -> str:
+        """Return the database 'source' value for a given metadata dict."""
+        return self.source_name
+
+    def defer_post_metadata(self, metadata: PostMetadata) -> bool:
+        """
+        Whether post metadata should be finalized in 'post-after' once all files
+        in the post have been visited (e.g. to combine per-file metadata into the post).
+        """
+        return False
+
+    def collect_file_metadata(self, post_metadata: PostMetadata, file_metadata: FileMetadata) -> None:
+        """Combine per-file metadata into a deferred post metadata dict."""
+
+    def follow_up_urls(self, metadata: PostMetadata) -> Iterable[str]:
+        """Return additional canonical URLs to fetch after importing a post (e.g. standalone image pages)."""
+        return ()
+
+    def download_url_for_metadata(self, metadata: FileMetadata) -> Optional[str]:
+        """Return the media download URL for a file metadata dict, if known, for in-run download reuse."""
+        return None
+
     def format_file_metadata(self, metadata: FileMetadata):
         """Format the metadata in a source-specific way. Can be overridden by implementations."""
         mutate_remove_fields(metadata, self.fields_to_remove())
@@ -84,10 +105,6 @@ class GalleryDLSource:
         """Format the metadata in a source-specific way. Can be overridden by implementations."""
         mutate_remove_fields(metadata, self.fields_to_remove())
         metadata["_id"] = self.id(metadata)
-
-    def file_metadata(self, metadata: FileMetadata) -> Iterable[TableRow]:
-        """The table row for 'file' metadata, if any."""
-        return []
 
     def id(self, metadata: PostMetadata | FileMetadata) -> str:
         """A unique identifier for the post."""

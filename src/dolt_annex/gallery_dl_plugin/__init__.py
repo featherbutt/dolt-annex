@@ -6,6 +6,7 @@ gallery-dl integration for dolt-annex.
 """
 
 import asyncio
+from collections.abc import Sequence
 import contextlib
 import contextvars
 from dataclasses import dataclass
@@ -65,6 +66,7 @@ class GalleryDLOutput:
     submission_files_processed: int = 0
     submission_metadata_files_processed: int = 0
     post_metadata_files_processed: int = 0
+    exit_code: int = 0
 
 async def run_gallery_dl(
     config: Config,
@@ -73,6 +75,8 @@ async def run_gallery_dl(
     *args,
     username: str | None = None,
     password: str | None = None,
+    ignore_default_config: bool = False,
+    extra_config_paths: Sequence[Path] = (),
 ) -> GalleryDLOutput:
     def gdl_log_level_flags(log_level: str) -> list[str]:
         match log_level.upper():
@@ -88,58 +92,92 @@ async def run_gallery_dl(
                 return []
 
     gallery_dl_config: GalleryDLConfig = config.gallery_dl
-    sys_args = gdl_args + gdl_log_level_flags(config.log_level)
-    if gallery_dl_config_file_location.exists():
-        sys_args += ["--config", str(gallery_dl_config_file_location)]
+    base_args = ["gallery-dl"]
+    if ignore_default_config:
+        base_args.append("--ignore-config")
+    base_args += gdl_args[1:] + gdl_log_level_flags(config.log_level)
+    if not ignore_default_config and gallery_dl_config_file_location.exists():
+        base_args += ["--config", str(gallery_dl_config_file_location)]
+    for extra_config_path in extra_config_paths:
+        base_args += ["--config", str(extra_config_path)]
     if username:
-        sys_args += ["--username", username]
+        base_args += ["--username", username]
     if password:
-        sys_args += ["--password", password]
-    sys_args += list(args)
-    sys.argv = sys_args
+        base_args += ["--password", password]
+    old_argv = sys.argv
 
     if not Path("skip.sqlite3").exists():
         shutil.copy(skip_db_path, "skip.sqlite3")
-            
 
+    from gallery_dl.path import PathFormat
+    original_path_format_open = PathFormat.open
+
+    exit_code = 0
     loop = asyncio.get_running_loop()
-    async with (
-        GalleryDLContext.new(
-            dataset=dataset,
-            config=gallery_dl_config,
-            repo=repo,
-            event_loop=loop
-        ) as gallery_dl_context
-    ):
-        # gallery-dl is synchronous, so we need to run it in a separate thread, and use the
-        # thread-safe queue.Queue to communicate tasks back to the async loop.
-        def gallery_dl_main():
-            with (
-                contextlib.ExitStack() as stack,
-                with_gallery_dl_context(gallery_dl_context),
-            ):
-                if not gallery_dl_config.capture_output:
-                    stack.enter_context(contextlib.redirect_stdout(DevNull()))
+    try:
+        async with (
+            GalleryDLContext.new(
+                dataset=dataset,
+                config=gallery_dl_config,
+                repo=repo,
+                event_loop=loop
+            ) as gallery_dl_context
+        ):
+            async def _run_pass(pass_args: list[str]) -> int:
+                pass_exit_code = 0
+                gallery_dl_context.exception = loop.create_future()
 
-                # Clear gallery_dl's internal state to avoid interference between runs.
-                gallery_dl.config.clear()
+                def _finish_future(exc: BaseException | None = None) -> None:
+                    if not gallery_dl_context.exception.done():
+                        if exc is not None:
+                            gallery_dl_context.exception.set_exception(exc)
+                        else:
+                            gallery_dl_context.exception.set_result(None)
 
-                # gallery-dl sets the root logger in a pretty hacky way, adding an extra handler without modifying existing ones.
-                # To get normal behavior, we need to manually clear the root logger's handlers before running gallery-dl,
-                # and reset the logger afterward.
-                logging.getLogger().handlers.clear()
-                gallery_dl.main()
-                logging.basicConfig(level=config.log_level.upper(), force=True)
+                # gallery-dl is synchronous, so we need to run it in a separate thread, and use the
+                # thread-safe queue.Queue to communicate tasks back to the async loop.
+                def gallery_dl_main():
+                    nonlocal pass_exit_code
+                    try:
+                        sys.argv = pass_args
+                        with (
+                            contextlib.ExitStack() as stack,
+                            with_gallery_dl_context(gallery_dl_context),
+                        ):
+                            if not gallery_dl_config.capture_output:
+                                stack.enter_context(contextlib.redirect_stdout(DevNull()))
 
-                if not gallery_dl_context.exception.done():
-                    gallery_dl_context.exception.set_result(None)
+                            # Clear gallery_dl's internal state to avoid interference between runs.
+                            gallery_dl.config.clear()
 
-        loop.run_in_executor(None, gallery_dl_main)
+                            # gallery-dl sets the root logger in a pretty hacky way, adding an extra handler without modifying existing ones.
+                            # To get normal behavior, we need to manually clear the root logger's handlers before running gallery-dl,
+                            # and reset the logger afterward.
+                            logging.getLogger().handlers.clear()
+                            try:
+                                pass_exit_code = gallery_dl.main() or 0
+                            finally:
+                                logging.basicConfig(level=config.log_level.upper(), force=True)
+                                PathFormat.open = original_path_format_open
 
-        await gallery_dl_context.exception
- 
-        return GalleryDLOutput(
-            submission_files_processed=gallery_dl_context.submission_files_processed,
-            submission_metadata_files_processed=gallery_dl_context.submission_metadata_files_processed,
-            post_metadata_files_processed=gallery_dl_context.post_metadata_files_processed,
-        )
+                        loop.call_soon_threadsafe(_finish_future, None)
+                    except BaseException as exc:
+                        loop.call_soon_threadsafe(_finish_future, exc)
+
+                loop.run_in_executor(None, gallery_dl_main)
+                await gallery_dl_context.exception
+                return pass_exit_code
+
+            exit_code = await _run_pass(base_args + list(args))
+            while (follow_up := gallery_dl_context.pop_follow_up_urls()):
+                exit_code |= await _run_pass(base_args + follow_up)
+
+            return GalleryDLOutput(
+                submission_files_processed=gallery_dl_context.submission_files_processed,
+                submission_metadata_files_processed=gallery_dl_context.submission_metadata_files_processed,
+                post_metadata_files_processed=gallery_dl_context.post_metadata_files_processed,
+                exit_code=exit_code,
+            )
+    finally:
+        sys.argv = old_argv
+        PathFormat.open = original_path_format_open

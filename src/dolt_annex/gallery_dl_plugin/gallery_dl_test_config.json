@@ -1,11 +1,22 @@
 {
     "extractor": {
+		"archive": null,
 		"path-metadata": "_path_metadata",
 		"postprocessors": [
 			{
 				"name": "python",
 				"event": "post",
 				"function": "dolt_annex:gallery_dl_post_test"
+			},
+			{
+				"name": "python",
+				"event": "prepare",
+				"function": "dolt_annex:gallery_dl_prepare_test"
+			},
+			{
+				"name": "python",
+				"event": "post-after",
+				"function": "dolt_annex:gallery_dl_post_after_test"
 			}
 		]
     }
