@@ -76,20 +76,21 @@ async def make_new_remote_filestore(config: Config, filestore_name: str) -> File
         except ValueError as e:
             print(f"Error: {e}")
 
-    while True:
-        client_key = await filepath("Enter the path to the client key (leave blank if not applicable):")
-        if not client_key:
+    if filestore_conn.password is False:
+        while True:
+            client_key = await filepath("Enter the path to the client key (leave blank if not applicable):")
+            if not client_key:
+                break
+            client_key_path = Path(client_key).expanduser()
+            if not client_key_path.exists():
+                proceed = await confirm(
+                    message=f"Warning: Client key path '{client_key_path}' does not exist. Proceed anyway?",
+                    default=False
+                )
+                if not proceed:
+                    continue
+            filestore_conn.client_key = client_key_path
             break
-        client_key_path = Path(client_key).expanduser()
-        if not client_key_path.exists():
-            proceed = await confirm(
-                message=f"Warning: Client key path '{client_key_path}' does not exist. Proceed anyway?",
-                default=False
-            )
-            if not proceed:
-                continue
-        filestore_conn.client_key = client_key_path
-        break
 
     if filestore_conn.password is False:
         filestore_conn.password = await confirm(
