@@ -21,12 +21,33 @@ from dolt_annex.commands import SubCommand
 from dolt_annex.datatypes.async_utils import as_acm
 from dolt_annex.datatypes.common import TableRow
 from dolt_annex.datatypes.repo import RepoModel
-from dolt_annex.datatypes.table import DatasetSchema
+from dolt_annex.datatypes.table import DatasetSchema, FileTableSchema
+from dolt_annex.gallery_dl_plugin import load_or_create_dataset_schema
 from dolt_annex.replicated_db.dolt import DatabaseConnection
 from dolt_annex.replicated_db.interface import TableFilter
 
 logger = logging.getLogger(__name__)
 
+def load_or_create_old_dataset_schema(dataset_name: str) -> DatasetSchema:
+    dataset_schema = DatasetSchema.load(dataset_name)
+    if not dataset_schema:
+        dataset_schema = DatasetSchema(
+        name="gallery-dl-old",
+        tables=[
+            FileTableSchema(
+                name="submissions",
+                key_columns=["source", "id", "updated", "part"],
+                file_column="annex_key",
+            ),
+            FileTableSchema(
+                name="metadata",
+                key_columns=["source", "id", "updated"],
+                file_column="annex_key",
+            ),
+        ],
+        empty_table_ref="gallery-dl-v1",
+    )
+    return dataset_schema
 class GalleryDLMigrate(SubCommand):
 
     old_dataset = cli.SwitchAttr(
@@ -48,8 +69,8 @@ class GalleryDLMigrate(SubCommand):
     )
 
     async def main(self, *args) -> Literal[0,1]:
-        old_dataset_schema = DatasetSchema.must_load(self.old_dataset)
-        new_dataset_schema = DatasetSchema.must_load(self.new_dataset)
+        old_dataset_schema = load_or_create_old_dataset_schema(self.old_dataset)
+        new_dataset_schema = load_or_create_dataset_schema(self.new_dataset)
         repo_model = RepoModel.open(self.config, self.repo)
         async with (
             DatabaseConnection.open(self.config) as conn,
@@ -73,6 +94,7 @@ class GalleryDLMigrate(SubCommand):
                     "id": sid,
                     "file_key": metadata_file_key
                 })
+
                 await new_metadata_table.insert(new_metadata_table_row)
                 old_submission_rows = old_submissions_table.get_rows(
                     filters=[

@@ -35,6 +35,8 @@ gdl_args = [ "gallery-dl", "--config", str(config_path), "--warning" ]
 
 _gallery_dl_context = contextvars.ContextVar[GalleryDLContext]("gallery_dl_context")
 
+logger = logging.getLogger(__name__)
+
 @contextlib.contextmanager
 def with_gallery_dl_context(context: GalleryDLContext):
     token = _gallery_dl_context.set(context)
@@ -60,6 +62,15 @@ def make_default_schema(dataset_name: str) -> DatasetSchema:
         ],
         empty_table_ref="gallery-dl",
     )
+
+def load_or_create_dataset_schema(dataset_name: str) -> DatasetSchema:
+    dataset_schema = DatasetSchema.load(dataset_name)
+    if not dataset_schema:
+        # Initialize the dataset if it doesn't exist
+        logger.info("Dataset %s not found, creating with default schema.", dataset_name)
+        dataset_schema = make_default_schema(dataset_name)
+        dataset_schema.save()
+    return dataset_schema
 
 @dataclass
 class GalleryDLOutput:

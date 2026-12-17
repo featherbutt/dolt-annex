@@ -12,7 +12,7 @@ from dolt_annex.datatypes.collection import Collection
 from dolt_annex.config.gallerydl_config import GalleryDLConfig
 from dolt_annex.datatypes.repo import Repo
 from dolt_annex.datatypes.table import DatasetSchema
-from dolt_annex.gallery_dl_plugin import make_default_schema, run_gallery_dl
+from dolt_annex.gallery_dl_plugin import load_or_create_dataset_schema, make_default_schema, run_gallery_dl
 from dolt_annex.replicated_db.dolt import DatabaseConnection
 
 logger = logging.getLogger(__name__)
@@ -66,12 +66,7 @@ class GalleryDL(SubCommand):
                                                           
         dataset_name = self.dataset
 
-        dataset_schema = DatasetSchema.load(dataset_name)
-        if not dataset_schema:
-            # Initialize the dataset if it doesn't exist
-            logger.info("Dataset %s not found, creating with default schema.", dataset_name)
-            dataset_schema = make_default_schema(dataset_name)
-            dataset_schema.save()
+        dataset_schema = load_or_create_dataset_schema(dataset_name)
             
         async with (
             Repo.open(self.config, self.repo) as repo,

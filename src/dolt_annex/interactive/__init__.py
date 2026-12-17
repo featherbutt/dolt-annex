@@ -11,11 +11,10 @@ from dolt_annex.datatypes.async_utils import as_acm
 from dolt_annex.datatypes.common import TableRow
 from dolt_annex.config.base import Config
 from dolt_annex.datatypes.repo import Repo
-from dolt_annex.datatypes.table import DatasetSchema
 from dolt_annex.file_keys.base import FileKey
 from dolt_annex.filestore.base import FileStoreModel
 from dolt_annex.filestore.sftp import SftpFileStoreModel
-from dolt_annex.gallery_dl_plugin import make_default_schema, run_gallery_dl
+from dolt_annex.gallery_dl_plugin import load_or_create_dataset_schema, run_gallery_dl
 from dolt_annex.gallery_dl_plugin.sources.base import GalleryDLSource
 from dolt_annex.replicated_db.dolt import DatabaseConnection, Dataset
 from dolt_annex.replicated_db.interface import TableFilter
@@ -57,7 +56,7 @@ async def main():
             case True:
                 database_password = await secret("Enter the database password:")
 
-        dataset_schema = ensure_dataset_schema(dataset_name)
+        dataset_schema = load_or_create_dataset_schema(dataset_name)
 
         await ensure_gallery_dl_config()
         
@@ -91,15 +90,6 @@ async def get_filestore_password(filestore_model: FileStoreModel, database_passw
                     return database_password
             return await text("Enter the filestore password:")
     return None
-
-def ensure_dataset_schema(dataset_name: str) -> DatasetSchema:
-    dataset_schema = DatasetSchema.load(dataset_name)
-    if not dataset_schema:
-        # Initialize the dataset if it doesn't exist
-        logger.info("Dataset %s not found, creating with default schema.", dataset_name)
-        dataset_schema = make_default_schema(dataset_name)
-        dataset_schema.save()
-    return dataset_schema
 
 async def loop(config: Config, repo: Repo, dataset: Dataset, http_server: http.HTTPServer):
     # Command menu has command for gallery-dl download and db search. Selecting a result in the search displays the file.
