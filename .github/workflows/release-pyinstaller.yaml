@@ -14,7 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Pin Ubuntu LTS so the Linux bundle's glibc requirement stays <= 2.42 (ubuntu-24.04 uses glibc 2.39)
+        os: [ubuntu-24.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
 
     defaults:
@@ -38,6 +39,29 @@ jobs:
 
       - name: Build with PyInstaller
         run: poetry run pyinstaller --noconfirm dolt_annex.spec
+
+      - name: Verify max glibc version
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          allowed_glibc="2.42"
+          max_glibc=$(
+            { find dist/dolt-annex -type f \( -executable -o -name '*.so*' \) -print0 \
+                | xargs -0 -r objdump -p 2>/dev/null || true; } \
+              | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' \
+              | sed 's/^GLIBC_//' \
+              | sort -uV \
+              | tail -n 1
+          )
+          echo "Max required glibc: ${max_glibc:-<none>}"
+          if [ -z "$max_glibc" ]; then
+            echo "Error: failed to detect any GLIBC version requirements in dist/dolt-annex" >&2
+            exit 1
+          fi
+          if ! printf '%s\n%s\n' "$max_glibc" "$allowed_glibc" | sort -V -C; then
+            echo "Error: bundle requires glibc $max_glibc, which exceeds allowed $allowed_glibc" >&2
+            exit 1
+          fi
 
       - name: Archive bundle
         run: |
