@@ -56,7 +56,11 @@ class Connection(StrictBaseModel):
 
         match host_port.split(":"):
             case [host, port_str]:
-                args['port'] = int(port_str)
+                if port_str != "":
+                    try:
+                        args['port'] = int(port_str)
+                    except ValueError:
+                        raise ValueError(f"Invalid port number '{port_str}'. Please enter a valid integer for the port.")
             case [host]:
                 pass
             case _:
