@@ -104,7 +104,7 @@ async def loop(config: Config, repo: Repo, dataset: Dataset, http_server: http.H
                     choices=[
                         Choice(name="Gallery-dl Download", value=lambda: gallery_dl_download(config, repo, dataset)),
                         Choice(name="Database Search", value=lambda: database_search(repo, dataset, http_server)),
-                        Choice(name="Exit", value=lambda: exit()),
+                        Choice(name="Exit", value=sys.exit),
                     ]
                 )
                 await func()
