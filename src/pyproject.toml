@@ -4,7 +4,7 @@ requires-python = ">= 3.14"
 
 [tool.poetry]
 name = "dolt_annex"
-version = "0.12.1"
+version = "0.12.2"
 description = ""
 authors = ["Featherbutt <admin@featherbutt.com>"]
 include = [

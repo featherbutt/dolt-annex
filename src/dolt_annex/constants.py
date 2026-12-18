@@ -2,4 +2,4 @@
 # -*- coding: utf-8 -*-
 
 PROGNAME = "dolt-annex"
-VERSION = "0.12.1"
+VERSION = "0.12.2"
