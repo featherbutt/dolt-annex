@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import sys
 from typing import Any, Dict, NamedTuple, Optional, cast
+import traceback
 
 import gallery_dl.extractor
 from gallery_dl.extractor.common import Extractor
@@ -39,8 +40,9 @@ async def main():
     parser.add_argument("--repo", help="Repository name", default="__local__")
     parser.add_argument("--dataset", help="Dataset name", default="gallery-dl")
     parser.add_argument("--dolt-binary", help="Path to the Dolt binary")
+    parser.add_argument("--verbose-errors", help="Log stack traces on error", action="store_true")
     parsed_args = parser.parse_args()
-    config_file, repo_name, dataset_name, _dolt_binary = parsed_args.config, parsed_args.repo, parsed_args.dataset, parsed_args.dolt_binary
+    config_file, repo_name, dataset_name, _dolt_binary, verbose_errors = parsed_args.config, parsed_args.repo, parsed_args.dataset, parsed_args.dolt_binary, parsed_args.verbose_errors
 
     try:
         config = await ensure_config(config_file, repo_name)
@@ -69,6 +71,8 @@ async def main():
             await loop(config, repo, dataset, http_server)
     except Exception as e:
         print("An error occurred: %s", e)
+        if verbose_errors:
+            traceback.print_exc()
         await text("Press Enter to exit...")
         sys.exit(1)
         
